@@ -110,7 +110,8 @@ def add_venue_constraints(ctx: SolverContext, min_students_per_venue: int = 1) -
     index = slot_index(ctx)
     venues = {venue.venue_id: venue for venue in ctx.data.venues}
     exams = {exam.requirement_id: exam for exam in ctx.data.exams}
-    skipped = {rid for diagnostic in precheck_venues(ctx) for rid in diagnostic.requirement_ids}
+    # Exams named in ctx.diagnostics (e.g. by precheck_venues) get no venue variables.
+    skipped = {rid for diagnostic in ctx.diagnostics for rid in diagnostic.requirement_ids}
     vars_ = VenueVars()
 
     # Per venue: the intervals and student counts that share it.

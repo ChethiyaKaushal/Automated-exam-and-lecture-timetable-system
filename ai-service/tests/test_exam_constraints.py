@@ -109,6 +109,7 @@ def make_input(dates, exams, *, venues=None, conflicts=(), shared=(), morning_on
 def solve(data: SolverInput):
     ctx = build_context(data)
     diagnostics = precheck_exams(ctx)
+    ctx.diagnostics += diagnostics
     add_exam_variables(ctx)
     add_exam_constraints(ctx)
     if ctx.objective_terms:

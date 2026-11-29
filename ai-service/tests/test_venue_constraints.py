@@ -2,7 +2,7 @@
 
 from app.schemas import SolverInput
 from app.schemas.solver_output import DiagnosticCode, DiagnosticSource, SolveStatus
-from app.solver.exam_constraints import add_exam_constraints, add_exam_variables
+from app.solver.exam_constraints import add_exam_constraints, add_exam_variables, precheck_exams
 from app.solver.model import build_context, run
 from app.solver.venue_constraints import add_venue_constraints, extract_venue_allocations, precheck_venues
 
@@ -74,9 +74,19 @@ def venue(vid, capacity, venue_type="LECTURE_HALL", unavailable=(), priority=1):
     }
 
 
-def solve(data: SolverInput):
+def prepare(data: SolverInput):
+    """Context with exam variables, after the exam precheck (as in build_model)."""
     ctx = build_context(data)
+    ctx.diagnostics += precheck_exams(ctx)
     add_exam_variables(ctx)
+    return ctx
+
+
+def solve(data: SolverInput):
+    # Venue problems are recorded so add_venue_constraints skips them; unlike build_model, the exam
+    # keeps its exam variables, so the venue tests can still check precheck_venues on it.
+    ctx = prepare(data)
+    ctx.diagnostics += precheck_venues(ctx)
     add_exam_constraints(ctx)
     add_venue_constraints(ctx)
     return ctx, run(ctx, 10)
@@ -310,8 +320,7 @@ def test_exam_skipped_by_exam_precheck_does_not_crash():
 
 def test_precheck_no_venue_of_type():
     data = make_input([exam(1, {10: 60})], [venue(1, 500, "COMPUTER_CENTER")])
-    ctx = build_context(data)
-    add_exam_variables(ctx)
+    ctx = prepare(data)
     diagnostics = precheck_venues(ctx)
 
     assert [d.code for d in diagnostics] == [DiagnosticCode.NO_VENUE_OF_TYPE]
@@ -321,8 +330,7 @@ def test_precheck_no_venue_of_type():
 
 def test_precheck_capacity_too_small():
     data = make_input([exam(1, {10: 201})], [venue(1, 100), venue(2, 100)])
-    ctx = build_context(data)
-    add_exam_variables(ctx)
+    ctx = prepare(data)
     diagnostics = precheck_venues(ctx)
 
     assert [d.code for d in diagnostics] == [DiagnosticCode.CAPACITY_TOO_SMALL]

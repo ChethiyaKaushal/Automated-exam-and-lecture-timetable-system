@@ -185,9 +185,9 @@ def _new_part(
 
 
 def add_exam_variables(ctx: SolverContext) -> None:
-    """Creates ExamVars for every exam that passes the precheck."""
+    """Creates ExamVars for every exam not named in ctx.diagnostics (run precheck_exams first)."""
     data = ctx.data
-    skipped = {rid for diagnostic in precheck_exams(ctx) for rid in diagnostic.requirement_ids}
+    skipped = {rid for diagnostic in ctx.diagnostics for rid in diagnostic.requirement_ids}
     for exam in data.exams:
         rid = exam.requirement_id
         if rid in skipped:
