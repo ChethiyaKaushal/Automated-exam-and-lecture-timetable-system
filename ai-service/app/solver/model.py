@@ -1,11 +1,15 @@
 """Builds the solver context and runs the CP-SAT solver"""
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from ortools.sat.python import cp_model
 
 from app.schemas.solver_input import Slot, SolverInput
 from app.schemas.solver_output import Diagnostic, SolveStatus
+
+if TYPE_CHECKING:  # type hint only; venue_constraints imports this module
+    from app.solver.venue_constraints import VenueVars
 
 _STATUS = {
     cp_model.OPTIMAL: SolveStatus.OPTIMAL,
@@ -27,7 +31,7 @@ class SolverContext:
     day_index: dict[int, int]
     session_of: dict[int, int]
     exam_vars: dict = field(default_factory=dict)
-    venue_vars: dict = field(default_factory=dict)
+    venue_vars: "VenueVars | None" = None
     objective_terms: list = field(default_factory=list)
     diagnostics: list[Diagnostic] = field(default_factory=list)
 
