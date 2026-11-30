@@ -4,6 +4,8 @@ The venue variables live in the same model as the exam variables, so one solve p
 and the venues together. Each exam part gets one optional interval per allowed venue, starting at
 part.start_index (slot_index order) and lasting exam.slot_count slots. Several exams may share a
 venue at the same time while their students fit in its exam capacity.
+V-4: on the day of an exam with fixed venues, the fixed venues it actually uses are kept for exams with
+fixed venues; exams without fixed venues may use them on other days.
 """
 
 from dataclasses import dataclass, field
@@ -21,8 +23,8 @@ from app.schemas.solver_output import (
 from app.solver.exam_constraints import slot_index
 from app.solver.model import SolverContext
 
-# Venue types an exam without requiredVenueType may use (pending team confirmation).
-UNTYPED_EXAM_VENUE_TYPES = {VenueType.LECTURE_HALL, VenueType.AUDITORIUM, VenueType.LECTURE_THEATRE}
+# An exam without requiredVenueType may use any venue; an exam with one uses only its fixed venues.
+UNTYPED_EXAM_VENUE_TYPES = set(VenueType)
 
 
 @dataclass
@@ -69,7 +71,7 @@ def _unavailable_ranges(venue: Venue, index: dict[int, int]) -> list[tuple[int, 
 def _diagnostic(code: DiagnosticCode, exam: Exam, message: str, details: dict | None = None) -> Diagnostic:
     return Diagnostic(
         code=code,
-        source=DiagnosticSource.SOLVER,
+        source=DiagnosticSource.PRECHECK,
         message=message,
         requirement_ids=[exam.requirement_id],
         details=details or {},
@@ -87,7 +89,7 @@ def precheck_venues(ctx: SolverContext) -> list[Diagnostic]:
         if not allowed:
             diagnostics.append(_diagnostic(
                 DiagnosticCode.NO_VENUE_OF_TYPE, exam,
-                f"{exam.module_code} has no lecture hall, auditorium or lecture theatre to use.",
+                f"{exam.module_code} has no venue to use.",
             ))
             continue
         capacity = sum(venues[venue_id].exam_capacity for venue_id in allowed)
@@ -181,6 +183,38 @@ def add_venue_constraints(ctx: SolverContext, min_students_per_venue: int = 1) -
             model.add_cumulative(intervals[venue_id], demands[venue_id], venue.exam_capacity)
 
     ctx.venue_vars = vars_
+    _add_fixed_venue_day_reservation(ctx, vars_)
+
+
+def _add_fixed_venue_day_reservation(ctx: SolverContext, vars_: VenueVars) -> None:
+    """V-4: on the day of an exam with fixed venues (e.g. a drawing exam), the fixed venues it
+    actually uses are only for exams with fixed venues; on other days any exam may use them."""
+    model = ctx.model
+    fixed = {f.requirement_id: set(f.venue_ids) for f in ctx.data.fixed_assignments}
+    for owner_id, reserved in fixed.items():
+        owner = ctx.exam_vars.get(owner_id)
+        if owner is None:
+            continue
+        owner_on_day: dict[int, list] = {}
+        for start, chosen in owner.parts[1].starts.items():
+            owner_on_day.setdefault(ctx.day_index[start], []).append(chosen)
+        for venue_id in reserved:
+            # The owner uses this venue in any of its parts (both parts are on the same day).
+            owner_uses = [
+                vars_.use[owner_id, p, venue_id] for p in owner.parts if (owner_id, p, venue_id) in vars_.use
+            ]
+            for rid, exam in ctx.exam_vars.items():
+                if rid in fixed:
+                    continue
+                for p, part in exam.parts.items():
+                    use = vars_.use.get((rid, p, venue_id))
+                    if use is None:
+                        continue
+                    for start, chosen in part.starts.items():
+                        for owner_start in owner_on_day.get(ctx.day_index[start], []):
+                            for owner_use in owner_uses:
+                                # X on that day, owner on that day and owner uses the venue → X does not use it
+                                model.add_bool_or([~use, ~chosen, ~owner_start, ~owner_use])
 
 
 # ---------- Solution ----------

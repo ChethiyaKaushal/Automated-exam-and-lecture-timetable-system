@@ -126,22 +126,6 @@ def test_exam_with_too_few_seats_is_removed_and_frees_its_pair():
     assert result.status in SOLVED
 
 
-def test_exam_without_venue_of_type_is_removed_and_frees_its_pair():
-    # Exam 1 has no type, and the only venue is a computer center, which untyped exams may not use.
-    data = make_input(
-        [exam(1, 50), exam(2, 50, venue_type="COMPUTER_CENTER")],
-        [venue(1, 100, "COMPUTER_CENTER")],
-        [different_day(1, 2)],
-    )
-    ctx = build_model(data)
-    result = run(ctx, 10)
-
-    assert [d.code for d in ctx.diagnostics] == [DiagnosticCode.NO_VENUE_OF_TYPE]
-    assert 1 not in ctx.exam_vars
-    assert 2 in ctx.exam_vars
-    assert result.status in SOLVED
-
-
 def test_split_drawing_exam_solves():
     data = make_input(
         [exam(1, 546, venue_type="DRAWING_OFFICE", groups={10: 300, 11: 246})],

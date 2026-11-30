@@ -1,7 +1,7 @@
 """Tests for the venue rules, solved together with the real exam variables."""
 
 from app.schemas import SolverInput
-from app.schemas.solver_output import DiagnosticCode, DiagnosticSource, SolveStatus
+from app.schemas.solver_output import DiagnosticCode, SolveStatus
 from app.solver.exam_constraints import add_exam_constraints, add_exam_variables, precheck_exams
 from app.solver.model import build_context, run
 from app.solver.venue_constraints import add_venue_constraints, extract_venue_allocations, precheck_venues
@@ -253,15 +253,14 @@ def test_drawing_office_exam_does_not_fall_back_to_a_hall():
     assert result.status == SolveStatus.INFEASIBLE
 
 
-def test_untyped_exam_does_not_use_computer_center_or_drawing_office():
+def test_untyped_exam_may_use_any_venue():
     data = make_input(
         [exam(1, {10: 60})],
         [venue(1, 500, "COMPUTER_CENTER"), venue(2, 500, "DRAWING_OFFICE"), venue(3, 60, "LECTURE_HALL")],
     )
     ctx, result = solve(data)
-    assert ctx.venue_vars.allowed_venues[1] == [3]
+    assert ctx.venue_vars.allowed_venues[1] == [1, 2, 3]
     assert result.status in SOLVED
-    assert venue_ids(ctx, result, 1) == [3]
 
 
 # ---------- Fixed assignments ----------
@@ -318,14 +317,11 @@ def test_exam_skipped_by_exam_precheck_does_not_crash():
     assert venue_ids(ctx, result, 2) == [1]
 
 
-def test_precheck_no_venue_of_type():
+def test_precheck_untyped_exam_may_use_computer_center():
     data = make_input([exam(1, {10: 60})], [venue(1, 500, "COMPUTER_CENTER")])
     ctx = prepare(data)
-    diagnostics = precheck_venues(ctx)
 
-    assert [d.code for d in diagnostics] == [DiagnosticCode.NO_VENUE_OF_TYPE]
-    assert diagnostics[0].source == DiagnosticSource.SOLVER
-    assert diagnostics[0].requirement_ids == [1]
+    assert precheck_venues(ctx) == []
 
 
 def test_precheck_capacity_too_small():
