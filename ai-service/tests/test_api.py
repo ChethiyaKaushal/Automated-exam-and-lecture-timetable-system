@@ -38,6 +38,10 @@ def test_health_reports_status():
     assert {"solver", "geminiConfigured"} <= data.keys()
 
 
+def test_health_reports_the_cp_sat_solver():
+    assert client.get("/health").json()["solver"] == "cp-sat"
+
+
 def test_generate_returns_the_solver_output():
     expected = SolverOutput.model_validate(SMALL_OUTPUT)
     calls = []
@@ -66,14 +70,16 @@ def test_default_time_limit_comes_from_settings(monkeypatch):
     assert calls == [42.0]
 
 
-def test_without_a_solver_the_admin_gets_a_reason():
-    response = client.post(GENERATE, json=body())
+def test_generate_uses_the_cp_sat_solver():
+    response = client.post(GENERATE, json=body(timeLimitSeconds=10))
 
-    assert response.status_code == 200
-    output = response.json()["output"]
-    assert output["status"] == "MODEL_INVALID"
-    assert output["diagnostics"][0]["code"] == "INTERNAL_ERROR"
-    assert output["assignments"] == []
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["solver"] == "cp-sat"
+    output = data["output"]
+    assert output["status"] in ("OPTIMAL", "FEASIBLE")
+    assert sorted(a["requirementId"] for a in output["assignments"]) == [101, 102, 103, 104, 105]
+    SolverOutput.model_validate(output)
 
 
 def test_solver_crash_becomes_an_internal_error():
@@ -104,13 +110,14 @@ def test_unknown_option_is_rejected():
     assert response.status_code == 422
 
 """
-What the 7 tests check:
+What the 8 tests check:
 
 1./health answers UP.
-2./generate returns exactly what the solver produced.
-3.With no time limit in the request, the default comes from settings.
-4.Without the real solver, the admin gets a clear "not connected" reason.
-5.A solver crash turns into a readable error instead of breaking the server.
-6.Bad input is rejected (422) before the solver runs.
-7.Unknown options are rejected.
+2./health names the connected solver: "cp-sat".
+3./generate returns exactly what the solver produced.
+4.With no time limit in the request, the default comes from settings.
+5./generate runs the real CP-SAT solver: the small input gets a valid timetable with all 5 exams.
+6.A solver crash turns into a readable error instead of breaking the server.
+7.Bad input is rejected (422) before the solver runs.
+8.Unknown options are rejected.
 """
