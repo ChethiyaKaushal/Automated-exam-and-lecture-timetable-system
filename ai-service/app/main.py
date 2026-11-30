@@ -5,6 +5,7 @@ from fastapi import Depends, FastAPI
 from app import solver_gateway
 from app.config import Settings, load_settings
 from app.schemas.api import GenerateRequest, GenerateResponse
+from app.workflow import run_workflow
 
 app = FastAPI(title="Timetable AI service", version="0.1.0")
 
@@ -34,5 +35,10 @@ def generate(
         solve: solver_gateway.SolveFunction = Depends(get_solver),
 ) -> GenerateResponse:
     time_limit = request.options.time_limit_seconds or settings.solver_time_limit_seconds
-    output = solver_gateway.run(solve, request.input, time_limit)
-    return GenerateResponse(solver=solver_gateway.SOLVER_NAME, output=output)
+    result = run_workflow(request.input, solve, time_limit)
+    return GenerateResponse(
+        solver=solver_gateway.SOLVER_NAME,
+        output=result.output,
+        explanation=result.explanation if request.options.explain else None,
+        steps=result.steps,
+    )
