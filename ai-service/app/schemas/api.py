@@ -21,5 +21,7 @@ class GenerateResponse(CamelModel):
     # Which solver produced the output, for example "cp-sat".
     solver: str
     output: SolverOutput
-    # Plain-language summary for the admin. Filled by the LangGraph workflow (Day 5) and Gemini (Day 7).
+    # Plain-language summary for the admin, written by the LangGraph workflow (Gemini from ATG-104).
     explanation: str | None = None
+    # What each workflow step did, for the admin page and the demo.
+    steps: list[str] = Field(default_factory=list)
