@@ -7,6 +7,8 @@ import pytest
 from app.schemas.solver_input import SolverInput
 from app.schemas.solver_output import DiagnosticCode, SolveStatus
 from app.solver.exam_constraints import (
+    SoftWeights,
+    _soft_weights,
     add_exam_constraints,
     add_exam_variables,
     is_split_exam,
@@ -109,6 +111,7 @@ def make_input(dates, exams, *, venues=None, conflicts=(), shared=(), morning_on
 def solve(data: SolverInput):
     ctx = build_context(data)
     diagnostics = precheck_exams(ctx)
+    ctx.diagnostics += diagnostics
     add_exam_variables(ctx)
     add_exam_constraints(ctx)
     if ctx.objective_terms:
@@ -405,8 +408,8 @@ def test_sa_proper_pair_not_on_adjacent_days():
     data = make_input([D1, D2, D3], [exam(1), exam(2)], conflicts=[conflict(1, 2, "DIFFERENT_DAY")])
     ctx, _, result = solve(data)
 
-    # 2 weighted S-a penalties + 1 S-b max_load.
-    assert len(ctx.objective_terms) == 3
+    # 2 weighted S-a penalties + 1 S-b max_load + 1 S-e day balance.
+    assert len(ctx.objective_terms) == 4
     assert result.status == SolveStatus.OPTIMAL
     assert abs(day_of(ctx, result, 1) - day_of(ctx, result, 2)) == 2
 
@@ -432,8 +435,8 @@ def test_sa_no_penalty_for_no_time_overlap_pairs():
     data = make_input([D1, D2, D3], [exam(1), exam(2)], conflicts=[conflict(1, 2, "NO_TIME_OVERLAP")])
     ctx, _, _ = solve(data)
 
-    # Only the S-d same-day penalty and the S-b max_load term, no S-a penalties.
-    assert len(ctx.objective_terms) == 2
+    # Only the S-d same-day penalty, the S-b max_load and the S-e day balance, no S-a penalties.
+    assert len(ctx.objective_terms) == 3
 
 
 # ---------- S-b: balance the number of students per session ----------
@@ -620,3 +623,91 @@ def test_priority_sb_over_sc():
     assert result.status == SolveStatus.OPTIMAL
     assert start_time(ctx, result, 2) == "13:30"
     assert max(session_loads(ctx, result).values()) == 756
+
+
+# ---------- S-e: balance the number of students per day ----------
+
+
+def day_loads(ctx, result) -> dict[int, int]:
+    """Students per calendar day in the solution (days without exams are left out)."""
+    loads: dict[int, int] = {}
+    for exam_vars in ctx.exam_vars.values():
+        for part in exam_vars.parts.values():
+            for start, chosen in part.starts.items():
+                if result.solver.value(chosen):
+                    day = ctx.day_index[start]
+                    loads[day] = loads.get(day, 0) + part.student_count
+    return loads
+
+
+def test_se_two_equal_exams_go_on_different_days():
+    ctx, _, result = solve(make_input([D1, D2], [exam(1), exam(2)]))
+
+    assert result.status == SolveStatus.OPTIMAL
+    assert day_of(ctx, result, 1) != day_of(ctx, result, 2)
+
+
+def test_se_four_equal_exams_two_per_day():
+    ctx, _, result = solve(make_input([D1, D2], [exam(rid) for rid in (1, 2, 3, 4)]))
+
+    assert result.status == SolveStatus.OPTIMAL
+    assert day_loads(ctx, result) == {0: 200, 1: 200}
+
+
+def test_se_one_date_adds_no_term():
+    ctx, _, result = solve(make_input([D1], [exam(1), exam(2)]))
+
+    # Only the S-b max_load term.
+    assert len(ctx.objective_terms) == 1
+    assert result.status == SolveStatus.OPTIMAL
+
+
+def test_priority_sb_over_se():
+    # D1 has two sessions, D2 only a morning: 3 sessions for 6 exams of 100 students.
+    # Without S-e the busiest session is at best 200 (two exams per session), which puts 400 on D1
+    # and 200 on D2. Even days (300 + 300) would need 3 exams in D2's only session: 300.
+    # S-b must win: busiest session 200, days 400 / 200.
+    data = make_input([D1, D2], [exam(rid) for rid in range(1, 7)], morning_only=[D2])
+    ctx, _, result = solve(data)
+
+    assert result.status == SolveStatus.OPTIMAL
+    assert max(session_loads(ctx, result).values()) == 200
+    assert day_loads(ctx, result) == {0: 400, 1: 200}
+
+
+def test_priority_sa_over_se():
+    # D2 has no evening, so exam 3 (240 min) can only be on D1 or D3 (evening).
+    # The proper pair 1 + 2 keeps its free day only on D1 + D3, which leaves D2 empty: day loads
+    # 200 / 0 / 100. On adjacent days (one of them on D2) every day would get 100.
+    # S-a must win: 1 + 2 stay two days apart.
+    data = make_input(
+        [D1, D2, D3],
+        [exam(1), exam(2), exam(3, minutes=240)],
+        conflicts=[conflict(1, 2, "DIFFERENT_DAY")],
+        morning_only=[D2],
+    )
+    ctx, _, result = solve(data)
+
+    assert result.status == SolveStatus.OPTIMAL
+    assert abs(day_of(ctx, result, 1) - day_of(ctx, result, 2)) == 2
+    assert 1 not in day_loads(ctx, result)
+
+
+def test_soft_weights_follow_the_formulas():
+    # total = 800 students, big = 1 (exam 1 has 600), repeat_pairs = 1 (2 + 3).
+    data = make_input(
+        [D1, D2],
+        [exam(1, students=600), exam(2), exam(3)],
+        conflicts=[conflict(1, 2, "DIFFERENT_DAY"), conflict(2, 3, "NO_TIME_OVERLAP")],
+    )
+    ctx = build_context(data)
+    ctx.diagnostics += precheck_exams(ctx)
+    add_exam_variables(ctx)
+
+    c = 1
+    e = 1 + 1
+    b = e * (800 + 1)
+    d = b * (800 + 1)
+    a = d * (1 + 1)
+    assert _soft_weights(ctx) == SoftWeights(a=a, d=d, b=b, e=e, c=c)
+    assert (a, d, b, e, c) == (2_566_404, 1_283_202, 1_602, 2, 1)

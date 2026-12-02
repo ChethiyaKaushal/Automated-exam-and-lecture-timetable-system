@@ -1,10 +1,11 @@
 """Exam rules of the CP-SAT solver.
 
 Hard: H1-H4, H6-H9.
-Soft, in strict priority order S-a > S-d > S-b > S-c:
+Soft, in strict priority order S-a > S-d > S-b > S-e > S-c:
   S-a  proper + proper pair not on adjacent calendar days
   S-d  repeat-student (NO_TIME_OVERLAP) pair not on the same day
   S-b  balance the number of students per session
+  S-e  balance the number of students per exam day
   S-c  big exams in the morning session
 """
 
@@ -185,9 +186,9 @@ def _new_part(
 
 
 def add_exam_variables(ctx: SolverContext) -> None:
-    """Creates ExamVars for every exam that passes the precheck."""
+    """Creates ExamVars for every exam not named in ctx.diagnostics (run precheck_exams first)."""
     data = ctx.data
-    skipped = {rid for diagnostic in precheck_exams(ctx) for rid in diagnostic.requirement_ids}
+    skipped = {rid for diagnostic in ctx.diagnostics for rid in diagnostic.requirement_ids}
     for exam in data.exams:
         rid = exam.requirement_id
         if rid in skipped:
@@ -320,6 +321,27 @@ def _add_session_load_balance(ctx: SolverContext, total_students: int, weight: i
     ctx.objective_terms.append(weight * max_load)
 
 
+def _add_day_load_balance(ctx: SolverContext, total_students: int, weight: int) -> None:
+    """S-e: balance the number of students per exam day (busiest day minus quietest day)."""
+    # Only dates with timeslots count; weekends without slots are not exam days.
+    days = sorted(set(ctx.day_index.values()))
+    if len(days) < 2:
+        return
+    model = ctx.model
+    loads: dict[int, list] = {day: [] for day in days}
+    for exam in ctx.exam_vars.values():
+        for part in exam.parts.values():
+            for start, chosen in part.starts.items():
+                loads[ctx.day_index[start]].append(part.student_count * chosen)
+    max_day = model.new_int_var(0, total_students, "max_day_load")
+    min_day = model.new_int_var(0, total_students, "min_day_load")
+    for terms in loads.values():
+        load = sum(terms)
+        model.add(max_day >= load)
+        model.add(min_day <= load)
+    ctx.objective_terms.append(weight * (max_day - min_day))
+
+
 def _add_big_exam_morning_penalty(ctx: SolverContext, weight: int) -> None:
     """S-c: big exams (>= BIG_EXAM_STUDENTS) prefer the morning session."""
     first_session_of_date: dict = {}
@@ -337,11 +359,12 @@ def _add_big_exam_morning_penalty(ctx: SolverContext, weight: int) -> None:
 
 @dataclass
 class SoftWeights:
-    """Integer weights for the strict order S-a > S-d > S-b > S-c."""
+    """Integer weights for the strict order S-a > S-d > S-b > S-e > S-c."""
 
     a: int
     d: int
     b: int
+    e: int
     c: int
 
 
@@ -372,22 +395,23 @@ def _is_repeat_pair(ctx: SolverContext, pair: ConflictPair) -> bool:
 
 
 def _soft_weights(ctx: SolverContext) -> SoftWeights:
-    """Weights that make the soft rules lexicographic: S-a > S-d > S-b > S-c."""
+    """Weights that make the soft rules lexicographic: S-a > S-d > S-b > S-e > S-c."""
     total = _total_students(ctx)
     big = len(_big_exams(ctx))
     repeat_pairs = sum(1 for pair in ctx.data.conflict_pairs if _is_repeat_pair(ctx, pair))
     # Each weight is larger than the largest possible total of all lower levels
-    # (S-c <= big, w_b * S-b <= w_b * total, w_d * S-d <= w_d * repeat_pairs),
+    # (S-c <= big, S-e <= total, S-b <= total, S-d <= repeat_pairs),
     # so a higher priority is never made worse to improve a lower one.
     c = 1
-    b = big + 1
-    d = (big + 1) * (total + 1)
+    e = big + 1
+    b = e * (total + 1)
+    d = b * (total + 1)
     a = d * (repeat_pairs + 1)
-    return SoftWeights(a=a, d=d, b=b, c=c)
+    return SoftWeights(a=a, d=d, b=b, e=e, c=c)
 
 
 def add_exam_constraints(ctx: SolverContext) -> None:
-    """Adds H1, H4, H6, H7, H8, H9 and the S-a / S-d / S-b / S-c objective terms for ctx.exam_vars."""
+    """Adds H1, H4, H6, H7, H8, H9 and the S-a / S-d / S-b / S-e / S-c objective terms for ctx.exam_vars."""
     index = slot_index(ctx)
     exams = {exam.requirement_id: exam for exam in ctx.data.exams}
     weights = _soft_weights(ctx)
@@ -416,4 +440,5 @@ def add_exam_constraints(ctx: SolverContext) -> None:
 
     if ctx.exam_vars:
         _add_session_load_balance(ctx, _total_students(ctx), weights.b)
+        _add_day_load_balance(ctx, _total_students(ctx), weights.e)
         _add_big_exam_morning_penalty(ctx, weights.c)

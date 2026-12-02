@@ -1,8 +1,6 @@
 """The single place where the API calls the solver.
-The CP-SAT solver (app/solver/, Nimmitha + Malsha) must provide:
-    def solve(problem: SolverInput, time_limit_seconds: float) -> SolverOutput
-When it is merged, replace `_solver_not_ready` below with that function and set SOLVER_NAME = "cp-sat".
-Until then every request returns a valid MODEL_INVALID output that says the solver is not ready.
+`solve` is the CP-SAT solver in app/solver/ (Phase 1).
+`run` turns any solver crash into a valid MODEL_INVALID output, so the API always answers.
 """
 
 import time
@@ -17,6 +15,7 @@ from app.schemas import (
     SolverStats,
     SolveStatus,
 )
+from app.solver import solve as cp_sat_solve
 
 SolveFunction = Callable[[SolverInput, float], SolverOutput]
 
@@ -32,13 +31,8 @@ def failure(problem: SolverInput, time_limit_seconds: float, elapsed: float, mes
     )
 
 
-def _solver_not_ready(problem: SolverInput, time_limit_seconds: float) -> SolverOutput:
-    return failure(problem, time_limit_seconds, 0.0,
-                   "The CP-SAT solver is not connected yet. Generate with the Java engine for now.")
-
-
-SOLVER_NAME = "not-ready"
-solve: SolveFunction = _solver_not_ready
+SOLVER_NAME = "cp-sat"
+solve: SolveFunction = cp_sat_solve
 
 
 def run(solve_fn: SolveFunction, problem: SolverInput, time_limit_seconds: float) -> SolverOutput:
