@@ -13,11 +13,19 @@ export type Module = {
   departmentName: string;
 };
 
+export type ExamVenueType =
+  | "LECTURE_HALL"
+  | "COMPUTER_CENTER"
+  | "AUDITORIUM"
+  | "LECTURE_THEATRE"
+  | "DRAWING_OFFICE";
+
 export type ExamModuleRow = Module & {
   hasExam: boolean;
   examDurationMinutes: number;
+  examGapDays?: number | null;
+  requiredVenueType?: ExamVenueType | null;
 };
-
 export type Engine = "gemini" | "java";
 
 export type ExamPeriod = {

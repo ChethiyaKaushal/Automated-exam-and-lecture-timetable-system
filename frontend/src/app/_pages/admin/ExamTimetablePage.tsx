@@ -1,10 +1,12 @@
 "use client";
+"use client";
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { errorMessages } from "@/features/timetable/api";
 import { ExamTimetableSheet } from "@/features/timetable/components/ExamTimetableSheet";
+import ExamAvailabilityCalendar from "@/features/timetable/components/ExamAvailabilityCalendar";
 import type { TimetableTarget } from "@/features/timetable/components/useTimetableDrag";
 import { examApi, rejectedReview, restorePreview, storePreview } from "@/features/timetable/examApi";
 import type { Assignment, DraftVersion, ExamPeriod, ExamSetup, Preview, ReviewIssue, ScheduledExam } from "@/features/timetable/types";
@@ -204,6 +206,17 @@ function PeriodDashboard({ period, draftId }: { period: ExamPeriod; draftId?: nu
       </div>
       {!preview && !errors.length && <p className="text-sm text-slate-600">There is no draft for this period yet. Generate one from Timetable Setup.</p>}
     </section>}
+{setup && (
+  <ExamAvailabilityCalendar
+    slots={setup.slots}
+    exams={preview?.review.exams ?? []}
+    alternativeDraftIds={
+      preview ? setup.drafts.map(draft => draft.id) : []
+    }
+  />
+)}
+
+
     {setup && preview && <>
       <section className={panel}>
         <h2 className="text-lg font-bold text-[#4b2a0a]">Edit exam times</h2>
