@@ -7,3 +7,5 @@ uvicorn[standard]>=0.38,<1
 httpx>=0.28,<1
 langgraph>=1.2,<2
 langchain-core>=1.8,<2
+# Default solver. Large models need a Gurobi licence (gurobi.lic or the GUROBI_WLS_* settings).
+gurobipy>=14,<15
