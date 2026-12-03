@@ -1,11 +1,19 @@
 """Venue rules of the Gurobi model (same rules as app/solver/venue_constraints.py).
+
+The venue soft rules VS-1..VS-5 go into gm.soft["venue"], the last level of the hierarchical objective,
+so they never make the exam soft rules S-a..S-c worse.
 """
 
 import gurobipy as gp
 from gurobipy import GRB
 
 from app.schemas.solver_output import GroupAllocation, VenueAllocation
-from app.solver.venue_constraints import allowed_venue_ids
+from app.solver.venue_constraints import (
+    VENUE_SOFT_WEIGHTS,
+    VenueSoftWeights,
+    allowed_venue_ids,
+    venue_priority,
+)
 from app.solver_gurobi.model import GurobiModel
 
 
@@ -117,10 +125,77 @@ def _add_fixed_venue_day_reservation(gm: GurobiModel) -> None:
 
 
 def add_venue_constraints(gm: GurobiModel) -> None:
-    """Seating, venue capacity per slot (with unavailable slots) and V-4."""
+    """Seating, venue capacity per slot (with unavailable slots), V-4 and the venue soft rules."""
     _add_seating(gm)
     _add_capacity(gm)
     _add_fixed_venue_day_reservation(gm)
+    _add_soft_rules(gm)
+
+
+# ---------- Soft rules ----------
+
+
+def _add_soft_rules(gm: GurobiModel, weights: VenueSoftWeights = VENUE_SOFT_WEIGHTS) -> None:
+    """VS-1..VS-5 (same penalties as app/solver/venue_constraints.add_venue_soft_rules) in gm.soft["venue"].
+    Every exam starts at the first slot of a session, so "same session" is "same start slot s"."""
+    if not gm.use:
+        return
+    ctx, model = gm.ctx, gm.model
+    model.update()  # makes the upper bounds (UB) of the variables readable
+    venues = {venue.venue_id: venue for venue in ctx.data.venues}
+    terms = []
+
+    # VS-1: priority of every venue an exam part uses.
+    for (rid, p, v), use in gm.use.items():
+        steps = venue_priority(venues[v]) - 1
+        if steps:
+            terms.append(weights.priority * steps * use)
+
+    # here = the part sits in venue v during session s (its seats there are positive).
+    here_by_session: dict[tuple[int, int], list] = {}
+    for (rid, p, v, s), seats in gm.seats.items():
+        if seats.UB == 0:  # the start covers an unavailable slot of the venue
+            continue
+        here = model.addVar(vtype=GRB.BINARY, name=f"here_{rid}_{p}_{v}_{s}")
+        model.addConstr(seats <= seats.UB * here)
+        here_by_session.setdefault((v, s), []).append(here)
+
+    for (v, s), parts_here in here_by_session.items():
+        # VS-2/VS-4: a venue open in a session costs its whole capacity.
+        is_open = model.addVar(vtype=GRB.BINARY, name=f"open_{v}_{s}")
+        for here in parts_here:
+            model.addConstr(is_open >= here)
+        terms.append(weights.seat * venues[v].exam_capacity * is_open)
+        # VS-3: more than one exam in the venue in the same session.
+        if len(parts_here) > 1:
+            extra = model.addVar(lb=0, ub=len(parts_here) - 1, name=f"mixed_exams_{v}_{s}")
+            model.addConstr(extra >= gp.quicksum(parts_here) - 1)
+            terms.append(weights.mix * extra)
+
+    by_group_part: dict[tuple[int, int, int], list] = {}
+    by_part_venue: dict[tuple[int, int, int], list] = {}
+    group_venue: dict[tuple[int, int], gp.Var] = {}
+    for (rid, p, g, v), group_alloc in gm.group_alloc.items():
+        present = model.addVar(vtype=GRB.BINARY, name=f"group_here_{rid}_{p}_{g}_{v}")
+        model.addConstr(group_alloc <= group_alloc.UB * present)
+        by_group_part.setdefault((rid, p, g), []).append(present)
+        by_part_venue.setdefault((rid, p, v), []).append(present)
+        # VS-5: the venues a group uses over the whole period.
+        if (g, v) not in group_venue:
+            group_venue[g, v] = model.addVar(vtype=GRB.BINARY, name=f"group_venue_{g}_{v}")
+        model.addConstr(group_venue[g, v] >= present)
+
+    # VS-3: a group spread over several venues (the first venue is free).
+    for present in by_group_part.values():
+        terms.append(weights.split * (gp.quicksum(present) - 1))
+    # VS-3: several groups of one exam part in the same venue.
+    for (rid, p, v), present in by_part_venue.items():
+        if len(present) > 1:
+            terms.append(weights.mix * (gp.quicksum(present) - gm.use[rid, p, v]))
+    # VS-5: each group uses one venue for free, every other venue costs.
+    terms.extend(weights.consistency * used for used in group_venue.values())
+
+    gm.soft["venue"] = gp.quicksum(terms)
 
 
 # ---------- Solution ----------

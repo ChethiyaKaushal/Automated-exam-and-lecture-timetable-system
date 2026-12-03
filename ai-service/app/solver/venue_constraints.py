@@ -6,6 +6,12 @@ part.start_index (slot_index order) and lasting exam.slot_count slots. Several e
 venue at the same time while their students fit in its exam capacity.
 V-4: on the day of an exam with fixed venues, the fixed venues it actually uses are kept for exams with
 fixed venues; exams without fixed venues may use them on other days.
+
+Venue soft rules (add_venue_soft_rules), all below the exam soft rules S-a..S-c:
+  VS-1 venue priority by venue type (DRAWING_OFFICE best, LECTURE_HALL last)
+  VS-2/VS-4 open as few seats as possible: a small group gets a small venue, fewer venues per exam
+  VS-3 keep each student group in one venue, and do not mix groups or exams in one venue
+  VS-5 give a student group the same venue on all its exam days
 """
 
 from dataclasses import dataclass, field
@@ -25,6 +31,30 @@ from app.solver.model import SolverContext
 
 # An exam without requiredVenueType may use any venue; an exam with one uses only its fixed venues.
 UNTYPED_EXAM_VENUE_TYPES = set(VenueType)
+
+# VS-1: preferred venue types, 1 = most preferred. DO1 and DO2 share the same priority.
+VENUE_TYPE_PRIORITY = {
+    VenueType.DRAWING_OFFICE: 1,
+    VenueType.COMPUTER_CENTER: 2,
+    VenueType.AUDITORIUM: 3,
+    VenueType.LECTURE_THEATRE: 4,
+    VenueType.LECTURE_HALL: 5,
+}
+
+
+@dataclass(frozen=True)
+class VenueSoftWeights:
+    """Penalty per unit of each venue soft rule. One open seat costs `seat`, so the others read in seats:
+    splitting a group once costs as much as 300 empty seats, one step down in priority as 10."""
+
+    split: int = 300        # VS-3 each extra venue a student group of one exam part is spread over
+    mix: int = 150          # VS-3 each extra exam or student group sharing one venue in one session
+    consistency: int = 30   # VS-5 each extra venue a student group uses over the whole period
+    priority: int = 10      # VS-1 each priority step below the best type, per venue used by an exam part
+    seat: int = 1           # VS-2/VS-4 each seat of a venue opened in a session (empty seats + students)
+
+
+VENUE_SOFT_WEIGHTS = VenueSoftWeights()
 
 
 @dataclass
@@ -51,6 +81,11 @@ def allowed_venue_ids(ctx: SolverContext, exam: Exam) -> list[int]:
     if fixed is not None:
         return list(fixed.venue_ids)
     return [venue.venue_id for venue in ctx.data.venues if venue.venue_type in UNTYPED_EXAM_VENUE_TYPES]
+
+
+def venue_priority(venue: Venue) -> int:
+    """VS-1 priority of the venue's type (1 = most preferred)."""
+    return VENUE_TYPE_PRIORITY.get(venue.venue_type, max(VENUE_TYPE_PRIORITY.values()))
 
 
 def _unavailable_ranges(venue: Venue, index: dict[int, int]) -> list[tuple[int, int]]:
@@ -215,6 +250,84 @@ def _add_fixed_venue_day_reservation(ctx: SolverContext, vars_: VenueVars) -> No
                             for owner_use in owner_uses:
                                 # X on that day, owner on that day and owner uses the venue → X does not use it
                                 model.add_bool_or([~use, ~chosen, ~owner_start, ~owner_use])
+
+
+# ---------- Soft rules ----------
+
+
+def add_venue_soft_rules(ctx: SolverContext, weights: VenueSoftWeights = VENUE_SOFT_WEIGHTS) -> None:
+    """Adds the venue soft rules VS-1..VS-5 as penalty terms in ctx.venue_objective_terms.
+
+    They are minimised after the exam soft rules (see model.run), so they never make S-a..S-c worse.
+    Every exam starts at the first slot of a session, so "same session" is "same start slot s".
+    """
+    model, vars_ = ctx.model, ctx.venue_vars
+    if vars_ is None or not vars_.use:
+        return
+    venues = {venue.venue_id: venue for venue in ctx.data.venues}
+    terms: list = []
+
+    # VS-1: priority of every venue an exam part uses.
+    for (rid, p, venue_id), use in vars_.use.items():
+        steps = venue_priority(venues[venue_id]) - 1
+        if steps:
+            terms.append(weights.priority * steps * use)
+
+    # here[rid, p, v, s] = the part uses venue v and starts at s (it sits in v during session s).
+    here_by_session: dict[tuple[int, int], list] = {}
+    for (rid, p, venue_id), use in vars_.use.items():
+        for start, chosen in ctx.exam_vars[rid].parts[p].starts.items():
+            here = model.new_bool_var(f"here_{rid}_{p}_{venue_id}_{start}")
+            model.add(here >= use + chosen - 1)
+            here_by_session.setdefault((venue_id, start), []).append(here)
+
+    for (venue_id, start), parts_here in here_by_session.items():
+        # VS-2/VS-4: a venue open in a session costs its whole capacity, so small groups get small
+        # venues, and filling an open venue is cheaper than opening another one.
+        is_open = model.new_bool_var(f"open_{venue_id}_{start}")
+        for here in parts_here:
+            model.add_implication(here, is_open)
+        terms.append(weights.seat * venues[venue_id].exam_capacity * is_open)
+        # VS-3: more than one exam in the venue in the same session.
+        if len(parts_here) > 1:
+            extra = model.new_int_var(0, len(parts_here) - 1, f"mixed_exams_{venue_id}_{start}")
+            model.add(extra >= sum(parts_here) - 1)
+            terms.append(weights.mix * extra)
+
+    group_size = {
+        (exam.requirement_id, group.group_id): group.student_count
+        for exam in ctx.data.exams for group in exam.groups
+    }
+    # group_here[rid, p, g, v] = 1 if group g of the part has students in venue v.
+    group_here: dict[tuple[int, int, int, int], cp_model.IntVar] = {}
+    for (rid, p, group_id, venue_id), group_alloc in vars_.group_alloc.items():
+        present = model.new_bool_var(f"group_here_{rid}_{p}_{group_id}_{venue_id}")
+        limit = min(venues[venue_id].exam_capacity, group_size[rid, group_id])
+        model.add(group_alloc <= limit * present)
+        group_here[rid, p, group_id, venue_id] = present
+
+    by_group_part: dict[tuple[int, int, int], list] = {}
+    by_part_venue: dict[tuple[int, int, int], list] = {}
+    group_venue: dict[tuple[int, int], cp_model.IntVar] = {}
+    for (rid, p, group_id, venue_id), present in group_here.items():
+        by_group_part.setdefault((rid, p, group_id), []).append(present)
+        by_part_venue.setdefault((rid, p, venue_id), []).append(present)
+        # VS-5: the venues a group uses over the whole period.
+        if (group_id, venue_id) not in group_venue:
+            group_venue[group_id, venue_id] = model.new_bool_var(f"group_venue_{group_id}_{venue_id}")
+        model.add_implication(present, group_venue[group_id, venue_id])
+
+    # VS-3: a group spread over several venues (the first venue is free).
+    for present in by_group_part.values():
+        terms.append(weights.split * (sum(present) - 1))
+    # VS-3: several groups of one exam part in the same venue (the venue is used, so this is >= 0).
+    for (rid, p, venue_id), present in by_part_venue.items():
+        if len(present) > 1:
+            terms.append(weights.mix * (sum(present) - vars_.use[rid, p, venue_id]))
+    # VS-5: each group uses one venue for free, every other venue costs.
+    terms.extend(weights.consistency * used for used in group_venue.values())
+
+    ctx.venue_objective_terms = terms
 
 
 # ---------- Solution ----------
