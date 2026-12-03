@@ -6,9 +6,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.university.exam_lecture_timetable.dto.request.VenueRequestDto;
+import com.university.exam_lecture_timetable.dto.response.VenueBookingResponseDto;
 import com.university.exam_lecture_timetable.dto.response.VenueResponseDto;
 import com.university.exam_lecture_timetable.dto.response.VenueTimeslotResponseDto;
 import com.university.exam_lecture_timetable.entity.TimeslotEntity;
+import com.university.exam_lecture_timetable.entity.TimetableStatus;
 import com.university.exam_lecture_timetable.entity.VenueAvailabilityEntity;
 import com.university.exam_lecture_timetable.entity.VenueAvailabilityId;
 import com.university.exam_lecture_timetable.entity.VenueEntity;
@@ -211,5 +213,51 @@ public class AdminVenueService {
         availability.findById(key)
                 .filter(record -> !record.getIsAvailable())
                 .ifPresent(availability::delete);
+    }
+    // Retrieve saved venue bookings
+
+    @Transactional(readOnly = true)
+    public List<VenueBookingResponseDto> bookings(Long venueId) {
+
+        VenueEntity venue = findVenue(venueId);
+
+        return venue.getAllocations()
+                .stream()
+                .filter(allocation
+                        -> allocation.getEvent()
+                                .getTimetable()
+                                .getStatus() != TimetableStatus.ARCHIVED)
+                .flatMap(allocation -> {
+
+                    var event = allocation.getEvent();
+                    var timetable = event.getTimetable();
+
+                    return event.getEventSlots()
+                            .stream()
+                            .map(eventSlot -> {
+
+                                TimeslotEntity slot = eventSlot.getTimeslot();
+
+                                return new VenueBookingResponseDto(
+                                        venue.getVenueId(),
+                                        slot.getTimeslotId(),
+                                        slot.getPeriod().getPeriodId(),
+                                        event.getEventId(),
+                                        slot.getDate().toString(),
+                                        slot.getStartTime() == null
+                                        ? null
+                                        : slot.getStartTime().toString(),
+                                        slot.getEndTime() == null
+                                        ? null
+                                        : slot.getEndTime().toString(),
+                                        timetable.getTimetableId(),
+                                        timetable.getVersionNum(),
+                                        timetable.getStatus().name()
+                                );
+                            });
+                })
+                .distinct()
+                .toList();
+
     }
 }

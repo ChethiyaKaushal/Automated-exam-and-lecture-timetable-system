@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.university.exam_lecture_timetable.dto.request.VenueRequestDto;
+import com.university.exam_lecture_timetable.dto.response.VenueBookingResponseDto;
 import com.university.exam_lecture_timetable.dto.response.VenueResponseDto;
 import com.university.exam_lecture_timetable.dto.response.VenueTimeslotResponseDto;
 import com.university.exam_lecture_timetable.exception.ConflictException;
@@ -117,5 +118,13 @@ public class AdminVenueController {
                         "error", "Conflict",
                         "message", ex.getMessage()
                 ));
+    }
+    // Get saved bookings for a venue
+
+    @GetMapping("/{id}/bookings")
+    public List<VenueBookingResponseDto> bookings(
+            @PathVariable Long id) {
+
+        return venueService.bookings(id);
     }
 }
