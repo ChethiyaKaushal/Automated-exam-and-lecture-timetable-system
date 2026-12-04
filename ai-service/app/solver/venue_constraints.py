@@ -8,7 +8,7 @@ V-4: on the day of an exam with fixed venues, the fixed venues it actually uses 
 fixed venues; exams without fixed venues may use them on other days.
 
 Venue soft rules (add_venue_soft_rules), all below the exam soft rules S-a..S-c:
-  VS-1 venue priority by venue type (DRAWING_OFFICE best, LECTURE_HALL last)
+  VS-1 venue priority from the database (venue.priority, 1 = most preferred)
   VS-2/VS-4 open as few seats as possible: a small group gets a small venue, fewer venues per exam
   VS-3 keep each student group in one venue, and do not mix groups or exams in one venue
   VS-5 give a student group the same venue on all its exam days
@@ -32,16 +32,6 @@ from app.solver.model import SolverContext
 # An exam without requiredVenueType may use any venue; an exam with one uses only its fixed venues.
 UNTYPED_EXAM_VENUE_TYPES = set(VenueType)
 
-# VS-1: preferred venue types, 1 = most preferred. DO1 and DO2 share the same priority.
-VENUE_TYPE_PRIORITY = {
-    VenueType.DRAWING_OFFICE: 1,
-    VenueType.COMPUTER_CENTER: 2,
-    VenueType.AUDITORIUM: 3,
-    VenueType.LECTURE_THEATRE: 4,
-    VenueType.LECTURE_HALL: 5,
-}
-
-
 @dataclass(frozen=True)
 class VenueSoftWeights:
     """Penalty per unit of each venue soft rule. One open seat costs `seat`, so the others read in seats:
@@ -50,7 +40,7 @@ class VenueSoftWeights:
     split: int = 300        # VS-3 each extra venue a student group of one exam part is spread over
     mix: int = 150          # VS-3 each extra exam or student group sharing one venue in one session
     consistency: int = 30   # VS-5 each extra venue a student group uses over the whole period
-    priority: int = 10      # VS-1 each priority step below the best type, per venue used by an exam part
+    priority: int = 10      # VS-1 each priority step below 1, per venue used by an exam part
     seat: int = 1           # VS-2/VS-4 each seat of a venue opened in a session (empty seats + students)
 
 
@@ -84,8 +74,9 @@ def allowed_venue_ids(ctx: SolverContext, exam: Exam) -> list[int]:
 
 
 def venue_priority(venue: Venue) -> int:
-    """VS-1 priority of the venue's type (1 = most preferred)."""
-    return VENUE_TYPE_PRIORITY.get(venue.venue_type, max(VENUE_TYPE_PRIORITY.values()))
+    """VS-1 priority of the venue, as the admin set it in the database (1 = most preferred).
+    It comes in SolverInput.venues[].priority; the schema guarantees it is at least 1."""
+    return venue.priority
 
 
 def _unavailable_ranges(venue: Venue, index: dict[int, int]) -> list[tuple[int, int]]:
