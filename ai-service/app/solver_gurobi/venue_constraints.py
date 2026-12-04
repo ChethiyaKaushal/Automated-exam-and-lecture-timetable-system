@@ -5,7 +5,10 @@ app/solver/venue_constraints.py. The stage-2 soft rules below (P3, A, B, R1-R7) 
 solver keeps its own soft rules VS-1..VS-5 (VenueSoftWeights).
 
 Stage 1 (timetable model): no per-venue seats, only total capacity per timeslot (add_session_capacity),
-  with a small reservation of fixed venues per fixed-venue exam and day, so V-4 always has room in stage 2.
+  with a small reservation of fixed venues per fixed-venue exam and day, so V-4 always has room in stage 2,
+  and a count of venues for big exams (rule 4): the big exams of a slot fit in the free, unreserved venues,
+  each with venues of its own. Rule 4 is a necessary check only (it assumes the largest venues), so stage-2
+  Rule A stays as a soft safety net.
 Stage 2 (one small model per session, starts already fixed): seating, capacity per venue and slot, V-4 and
   the venue soft rules below (build_session_venue_model). Sessions are solved in time order; on a day
   with a fixed-venue exam its sessions go first, so the fixed venues it really uses are known (V-4).
@@ -94,7 +97,9 @@ def add_session_capacity(gm: GurobiModel) -> None:
     """Stage-1 capacity rules for every timeslot t (students per part and slot come from x):
     1. all students in t <= capacity of the venues available in t;
     2. students of fixed-venue exams in t <= capacity of the fixed venues reserved that day;
-    3. students of untyped exams in t <= capacity of the available venues that are not reserved that day.
+    3. students of untyped exams in t <= capacity of the available venues that are not reserved that day;
+    4. big untyped units in t (see _add_big_exam_count) need at most the venues free in t minus the venues
+       reserved that day.
     A fixed-venue exam reserves venues (reserve[owner, v]) that seat each of its parts; on its day they are
     reserved (reserved_day[v, d]). A start is closed when the exam's venues free for it cannot seat the part.
     """
@@ -163,6 +168,68 @@ def add_session_capacity(gm: GurobiModel) -> None:
                 venues[v].exam_capacity * gm.reserved_day[v, d] for v in available if (v, d) in gm.reserved_day
             )
             model.addConstr(gp.quicksum(untyped[t]) <= total - reserved)
+
+    _add_big_exam_count(gm)
+
+
+def _venues_needed(students: int, capacities: list[int]) -> int | None:
+    """The fewest venues that seat the students, taking the largest first; None if all of them are too few."""
+    seated = 0
+    for count, capacity in enumerate(sorted(capacities, reverse=True), 1):
+        seated += capacity
+        if seated >= students:
+            return count
+    return None
+
+
+def _add_big_exam_count(gm: GurobiModel) -> None:
+    """Rule 4: in every timeslot t of day d, the big units need at most the venues free in t minus the
+    venues reserved on d:  sum of need[unit, s] * x[unit, s] (s covering t) <= free(t) - sum reserved_day[v, d].
+
+    A unit is an untyped exam part with more than SHARED_VENUE_LIMIT students; the members of one shared exam
+    group (same start by H9) form one unit with their students added, using the x of the largest member.
+    Small parts join free seats and fixed-venue exams have their reservation, so neither is a unit.
+    need[unit, s] = _venues_needed over the unit's venues free for the whole exam at start s. Reserve venues
+    count too, so stage 1 is as wide as stage 2.
+    """
+    ctx, model = gm.ctx, gm.model
+    venues = {venue.venue_id: venue for venue in ctx.data.venues}
+    fixed = _fixed_ids(ctx)
+    members_of: dict[int, tuple[int, ...]] = {}
+    for group in ctx.data.shared_exam_groups:
+        members = tuple(rid for rid in group.requirement_ids if rid in gm.allowed and rid not in fixed)
+        for rid in members:
+            members_of[rid] = members
+
+    load: dict[int, list] = {}
+    for rid in gm.allowed:
+        if rid in fixed:
+            continue
+        parts = ctx.exam_vars[rid].parts
+        members = members_of.get(rid, (rid,))
+        if len(members) > 1:
+            first_part = {m: ctx.exam_vars[m].parts[1].student_count for m in members}
+            if rid != max(members, key=lambda m: (first_part[m], -m)):
+                continue  # the largest member stands for the unit
+        for p, part in parts.items():
+            students = sum(first_part.values()) if len(members) > 1 else part.student_count
+            if students <= SHARED_VENUE_LIMIT:
+                continue
+            for s in part.starts:
+                covered = part.covered_slots[s]
+                need = _venues_needed(
+                    students, [venues[v].exam_capacity for v in gm.allowed[rid] if _is_free(venues[v], covered)]
+                )
+                if need is None:
+                    continue  # already closed by the capacity check
+                for t in covered:
+                    load.setdefault(t, []).append(need * gm.x[rid, p, s])
+
+    for t, terms in load.items():
+        d = ctx.day_index[t]
+        free = [v for v in venues if _is_free(venues[v], [t])]
+        reserved = gp.quicksum(gm.reserved_day[v, d] for v in free if (v, d) in gm.reserved_day)
+        model.addConstr(gp.quicksum(terms) <= len(free) - reserved)
 
 
 # ---------- Stage 2: sessions ----------

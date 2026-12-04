@@ -34,6 +34,7 @@ from app.solver_gurobi import solve_gurobi  # noqa: E402
 from app.solver_gurobi.build import PRIORITY, build_timetable_model, set_level_time_limits  # noqa: E402
 from app.solver_gurobi.model import create_env, prepare_context  # noqa: E402
 from app.solver_gurobi.solve import stage_time_limits  # noqa: E402
+from app.solver_gurobi.venue_constraints import _venues_needed  # noqa: E402
 
 SOLVED = (SolveStatus.OPTIMAL, SolveStatus.FEASIBLE)
 
@@ -234,7 +235,9 @@ def test_stage_time_limits(limit, sessions, stage_one, stage_two):
 
 def test_one_precheck_failure_is_unscheduled():
     exams = [exam(1, duration=300)] + [exam(rid) for rid in range(2, 21)]
-    output = valid(solve_gurobi(make_input([D1, D2], exams), 30))
+    # 19 exams in 4 sessions: stage-1 rule 4 needs at least 5 venues per session.
+    halls = [venue(vid, 1000) for vid in range(1, 6)]
+    output = valid(solve_gurobi(make_input([D1, D2], exams, venues=halls), 30))
 
     assert output.status in SOLVED
     assert [u.requirement_id for u in output.unscheduled] == [1]
@@ -527,6 +530,85 @@ def test_one_size_limit_an_exam_of_27_is_big():
     assert vc.venues_of(output, 2) == [2]
 
 
+# ---------- Stage-1 rule 4: big exams fit in the number of venues ----------
+
+DB_CAPACITIES = [145, 145, 140, 140, 80, 80, 50, 40, 40, 70]  # DO1, DO2, AUD, NCC, LT1, LT2, SR, LR1, LR2, CC
+
+
+@pytest.mark.parametrize("students, expected", [(100, 1), (300, 3), (551, 4), (26, 1), (1000, None)])
+def test_venues_needed(students, expected):
+    assert _venues_needed(students, DB_CAPACITIES) == expected
+
+
+def big_exams_per_venue(output: SolverOutput, data: SolverInput) -> list[int]:
+    """Per venue and start: the number of exams with more than 25 students in it."""
+    size = {e.requirement_id: e.student_count for e in data.exams}
+    count: dict[tuple[int, int], int] = {}
+    for a in output.assignments:
+        for v in a.venues:
+            if size[a.requirement_id] > 25:
+                count[v.venue_id, a.start_timeslot_id] = count.get((v.venue_id, a.start_timeslot_id), 0) + 1
+    return list(count.values())
+
+
+def test_rule_4_big_exams_are_spread_over_sessions():
+    data = vc.make_input([vc.exam(rid, {rid * 10: 30}) for rid in range(1, 11)],
+                         [vc.venue(vid, 100, priority=1) for vid in range(1, 10)], days=2)
+    output = valid(solve_gurobi(data, 10))
+
+    assert output.status in SOLVED
+    per_session: dict[int, int] = {}
+    for a in output.assignments:
+        per_session[a.start_timeslot_id] = per_session.get(a.start_timeslot_id, 0) + 1
+    assert max(per_session.values()) <= 9
+    assert max(big_exams_per_venue(output, data)) == 1
+
+
+def test_rule_4_shared_group_is_one_unit():
+    # Shared group 30 + 30 is one unit, plus exam 3: 2 units for 2 venues (3 units would be infeasible).
+    output = solve_one_session([vc.exam(1, {10: 30}), vc.exam(2, {20: 30}), vc.exam(3, {30: 30})],
+                               [vc.venue(1, 100, priority=1), vc.venue(2, 100, priority=1)], shared=[[1, 2]])
+    assert vc.venues_of(output, 1) == vc.venues_of(output, 2)
+    assert not set(vc.venues_of(output, 3)) & set(vc.venues_of(output, 1))
+
+
+def drawing_day_input(untyped: int) -> SolverInput:
+    """One session: a 250-student drawing exam that needs DO1 and DO2, and `untyped` exams of 100.
+    The two halls seat 400, so seats are never the problem; only the venue count is."""
+    exams = [vc.exam(1, {10: 250})] + [vc.exam(rid, {rid * 10: 100}) for rid in range(2, untyped + 2)]
+    venues = [vc.venue(1, 145, "DRAWING_OFFICE", priority=1), vc.venue(2, 145, "DRAWING_OFFICE", priority=1),
+              vc.venue(3, 200, priority=1), vc.venue(4, 200, priority=1)]
+    raw = vc.make_input(exams, venues).model_dump(by_alias=True, mode="json")
+    raw["exams"][0]["requiredVenueType"] = "DRAWING_OFFICE"
+    raw["fixedAssignments"] = [{"requirementId": 1, "venueIds": [1, 2]}]
+    return SolverInput.model_validate(raw)
+
+
+def test_rule_4_drawing_day_leaves_four_minus_two_venues():
+    # 4 venues - 2 reserved for the drawing exam = 2 big untyped exams on its day, not 3.
+    assert solve_gurobi(drawing_day_input(3), 10).status == SolveStatus.INFEASIBLE
+
+    data = drawing_day_input(2)
+    output = valid(solve_gurobi(data, 10))
+    assert output.status in SOLVED
+    assert max(big_exams_per_venue(output, data)) == 1
+    assert_seating(data, output)
+
+
+def test_rule_4_small_exams_are_not_counted():
+    data = vc.make_input(
+        [vc.exam(rid, {rid * 10: 50}) for rid in range(1, 10)]
+        + [vc.exam(rid, {rid * 10: 10}) for rid in range(10, 15)],
+        [vc.venue(vid, 100, priority=1) for vid in range(1, 10)],
+    )
+    output = valid(solve_gurobi(data, 10))
+
+    assert output.status in SOLVED
+    assert len(output.assignments) == 14
+    assert max(big_exams_per_venue(output, data)) == 1
+    assert_seating(data, output)
+
+
 def test_session_without_venue_solution_is_an_internal_error(monkeypatch):
     solve_module = importlib.import_module("app.solver_gurobi.solve")
     real = solve_module.build_session_venue_model
@@ -552,7 +634,9 @@ def test_session_without_venue_solution_is_an_internal_error(monkeypatch):
 
 def test_priority_sb_over_se():
     # Same input as test_exam_constraints: busiest session 200 wins over even days (300 / 300).
-    data = ec.make_input([ec.D1, ec.D2], [ec.exam(rid) for rid in range(1, 7)], morning_only=[ec.D2])
+    # Two halls: the answer has 2 big exams per session (stage-1 rule 4 gives each its own venue).
+    halls = [ec.HALL, ec.venue(8, "LH2", "LECTURE_HALL", 1000)]
+    data = ec.make_input([ec.D1, ec.D2], [ec.exam(rid) for rid in range(1, 7)], venues=halls, morning_only=[ec.D2])
     output = valid(solve_gurobi(data, 10))
     sessions, days = loads(data, output)
 
@@ -658,7 +742,8 @@ def random_input(rng: random.Random) -> SolverInput:
     exams = [exam(rid, students=rng.choice([30, 60, 90, 120])) for rid in range(1, count + 1)]
     for e in exams:  # some exams need 1-2 free days before them (H8)
         e["examGapDays"] = rng.choice([0, 0, 1, 2])
-    venues = [venue(vid, rng.choice([150, 250, 400])) for vid in range(1, rng.randint(1, 2) + 1)]
+    # One venue per exam: CP-SAT has no stage-1 rule 4, so the venue count must not decide feasibility.
+    venues = [venue(vid, rng.choice([150, 250, 400])) for vid in range(1, count + 1)]
     pairs = {}
     for _ in range(rng.randint(2, 2 * count)):  # many pairs, so some cases are infeasible
         a, b = sorted(rng.sample(range(1, count + 1), 2))
