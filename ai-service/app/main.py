@@ -23,6 +23,9 @@ def health(settings: Settings = Depends(get_settings)) -> dict:
     return {
         "status": "UP",
         "solver": solver_gateway.SOLVER_NAME,
+        # "gurobi" is listed when gurobipy is installed; the licence is checked only when solving,
+        # because checking it here would use one of the 2 WLS sessions.
+        "availableSolvers": solver_gateway.available_solvers(),
         "geminiConfigured": settings.gemini_configured,
     }
 
@@ -35,9 +38,12 @@ def generate(
         solve: solver_gateway.SolveFunction = Depends(get_solver),
 ) -> GenerateResponse:
     time_limit = request.options.time_limit_seconds or settings.solver_time_limit_seconds
-    result = run_workflow(request.input, solve, time_limit)
+    name = request.options.solver
+    # The default solver comes from the get_solver dependency, so tests can replace it.
+    solve_fn = solve if name == solver_gateway.SOLVER_NAME else solver_gateway.get_solve_function(name)
+    result = run_workflow(request.input, solve_fn, time_limit)
     return GenerateResponse(
-        solver=solver_gateway.SOLVER_NAME,
+        solver=name,
         output=result.output,
         explanation=result.explanation if request.options.explain else None,
         steps=result.steps,
