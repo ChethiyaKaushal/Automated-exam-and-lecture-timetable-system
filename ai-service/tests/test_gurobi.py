@@ -33,6 +33,7 @@ from app.solver import build_context, solve  # noqa: E402
 from app.solver_gurobi import solve_gurobi  # noqa: E402
 from app.solver_gurobi.build import PRIORITY, build_timetable_model, set_level_time_limits  # noqa: E402
 from app.solver_gurobi.model import create_env, prepare_context  # noqa: E402
+from app.solver_gurobi.solve import stage_time_limits  # noqa: E402
 
 SOLVED = (SolveStatus.OPTIMAL, SolveStatus.FEASIBLE)
 
@@ -210,6 +211,22 @@ def test_weighted_mode_has_no_level_limits():
     assert count == 1
     # The default TimeLimit (infinity) is untouched.
     assert all(limit > 1e30 for limit in limits)
+
+
+# ---------- Time limit split between the two stages (no Gurobi model needed) ----------
+
+
+@pytest.mark.parametrize("limit, sessions, stage_one, stage_two", [
+    (120, 38, 102, 18),   # the STAGE_ONE_SHARE rest
+    (10, 38, 5, 5),       # 38 x 0.2 s would be 7.6 s: capped at half of the limit
+    (120, 200, 80, 40),   # 200 x 0.2 s
+])
+def test_stage_time_limits(limit, sessions, stage_one, stage_two):
+    first, second = stage_time_limits(limit, sessions)
+
+    assert first == pytest.approx(stage_one)
+    assert second == pytest.approx(stage_two)
+    assert first + second == pytest.approx(limit)
 
 
 # ---------- Precheck failures and infeasible inputs ----------
@@ -394,7 +411,10 @@ def test_r3_smallest_venue_that_fits():
 
 
 def test_r4_at_most_one_venue_is_not_full():
-    output = solve_one_session([vc.exam(1, {10: 200})], [vc.venue(1, 145, priority=1), vc.venue(2, 140, priority=1), vc.venue(3, 80, priority=1)])
+    output = solve_one_session(
+        [vc.exam(1, {10: 200})],
+        [vc.venue(1, 145, priority=1), vc.venue(2, 140, priority=1), vc.venue(3, 80, priority=1)],
+    )
     capacity = {1: 145, 2: 140, 3: 80}
     (assignment,) = output.assignments
     not_full = [v for v in assignment.venues if v.allocated_count < min(capacity[v.venue_id], 200)]
@@ -427,7 +447,8 @@ def allocations(output: SolverOutput) -> dict[int, dict[int, int]]:
 
 def test_rule_a_big_exams_get_a_venue_each():
     output = solve_one_session([vc.exam(1, {10: 101}), vc.exam(2, {20: 74}), vc.exam(3, {30: 46})],
-                               [vc.venue(1, 145, priority=1), vc.venue(2, 140, priority=1), vc.venue(3, 130, priority=1), vc.venue(4, 80, priority=1)])
+                               [vc.venue(1, 145, priority=1), vc.venue(2, 140, priority=1),
+                                vc.venue(3, 130, priority=1), vc.venue(4, 80, priority=1)])
     for exams_here in allocations(output).values():
         assert sum(1 for n in exams_here.values() if n > 0) == 1
 
@@ -458,10 +479,11 @@ def test_rule_b_better_venue_is_filled_first():
 
 def test_r6b_small_leftover_piece_is_not_alone():
     output = solve_one_session([vc.exam(1, {10: 174}), vc.exam(2, {20: 100})],
-                               [vc.venue(1, 145, priority=1), vc.venue(2, 140, priority=1), vc.venue(3, 45, priority=1)])
+                               [vc.venue(1, 145, priority=1), vc.venue(2, 140, priority=1),
+                                vc.venue(3, 45, priority=1)])
     for exams_here in allocations(output).values():
         if len(exams_here) == 1:
-            assert next(iter(exams_here.values())) >= 30
+            assert next(iter(exams_here.values())) > 25  # SHARED_VENUE_LIMIT
         assert len(exams_here) == 1  # Rule A: the two big exams never share
 
 
@@ -495,6 +517,14 @@ def test_output_venues_are_in_fill_order():
     rank = {1: (1, -40), 2: (2, -145), 3: (1, -80), 4: (2, -140)}
     assert len(order) > 1
     assert order == sorted(order, key=rank.get)
+
+
+def test_one_size_limit_an_exam_of_27_is_big():
+    # 27 > SHARED_VENUE_LIMIT: big, so it does not join the 100 exam (Rule A) but takes the 40 venue.
+    output = solve_one_session([vc.exam(1, {10: 100}), vc.exam(2, {20: 27})],
+                               [vc.venue(1, 145, priority=1), vc.venue(2, 40, priority=1)])
+    assert vc.venues_of(output, 1) == [1]
+    assert vc.venues_of(output, 2) == [2]
 
 
 def test_session_without_venue_solution_is_an_internal_error(monkeypatch):

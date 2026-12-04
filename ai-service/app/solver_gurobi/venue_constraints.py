@@ -1,4 +1,8 @@
-"""Venue rules of the Gurobi solver (same rules as app/solver/venue_constraints.py), in two stages.
+"""Venue rules of the Gurobi solver, in two stages.
+
+The hard venue rules (seating, capacity per venue and slot, unavailable venues, fixed venues, V-4) match
+app/solver/venue_constraints.py. The stage-2 soft rules below (P3, A, B, R1-R7) are Gurobi-only; the CP-SAT
+solver keeps its own soft rules VS-1..VS-5 (VenueSoftWeights).
 
 Stage 1 (timetable model): no per-venue seats, only total capacity per timeslot (add_session_capacity),
   with a small reservation of fixed venues per fixed-venue exam and day, so V-4 always has room in stage 2.
@@ -8,20 +12,21 @@ Stage 2 (one small model per session, starts already fixed): seating, capacity p
 
 Stage-2 soft rules, one weighted objective (StageTwoWeights), highest weight first:
   P3     a reserve venue (priority >= RESERVE_PRIORITY) is a last resort: opening it costs reserve
-  A      a big exam part (> BIG_EXAM_STUDENTS) has its venue to itself: two big parts of different shared
+  A      a big exam part (> SHARED_VENUE_LIMIT) has its venue to itself: two big parts of different shared
          groups (an exam without one is its own group) in one venue cost big_mix
   R4     fill a venue before using the next: at most one venue of an exam part is not full
   B      when a part uses several venues, the better venue (priority, then capacity, then id) is full,
          so the not-full venue is the worst one
   R5     members of a shared exam group sit in the venues of the largest member
   R4     (split) a student group spread over several venues
-  R6     a small exam (< SMALL_EXAM_STUDENTS) does not open a venue for itself alone;
-  R6b    neither does a small piece (< SMALL_EXAM_STUDENTS students) of a bigger exam part
+  R6     a small exam (<= SHARED_VENUE_LIMIT) does not open a venue for itself alone;
+  R6b    neither does a small piece (<= SHARED_VENUE_LIMIT students) of a big exam part
   R7     a batch (group_id) keeps its venues over the period, with a look-ahead to its later sessions
   R3     fewest empty seats: an open venue costs its whole capacity
   R1/R2  big exams get the best venues: priority steps per seated student
-Small exam parts may join any venue with free seats. Stage 1 still counts reserve venues, so stage 2 can
-always seat everyone. Output venues of a part are in fill order (fill_order_key). The CP-SAT solver keeps its own rules (VenueSoftWeights).
+Every exam part is either big or small; small parts may join any venue with free seats. Stage 1 still
+counts reserve venues, so stage 2 can always seat everyone. Output venues of a part are in fill order
+(fill_order_key).
 """
 
 from dataclasses import dataclass
@@ -34,10 +39,9 @@ from app.solver.model import SolverContext
 from app.solver.venue_constraints import allowed_venue_ids, venue_priority
 from app.solver_gurobi.model import GurobiModel, SessionVenueModel, VenueState
 
-# An exam part (or a piece of one in a venue) with fewer students is "small" for R6 / R6b.
-SMALL_EXAM_STUDENTS = 30
-# An exam part with more students is "big" for Rule A.
-BIG_EXAM_STUDENTS = 25
+# One size limit: an exam part with more students is "big" (Rule A, has its venue to itself), one with this
+# many or fewer is "small" (R6, joins open venues); a piece of a big part with this many or fewer is R6b.
+SHARED_VENUE_LIMIT = 25
 # A venue with this priority or worse is a reserve venue (P3).
 RESERVE_PRIORITY = 3
 
@@ -342,7 +346,7 @@ def _soft_rules(gm: GurobiModel, sm: SessionVenueModel, state: VenueState, weigh
         for rid in shared.requirement_ids:
             if rid in group_of:
                 group_of[rid] = ("shared", index)
-    big = [key for key in sm.parts if students[key] > BIG_EXAM_STUDENTS]
+    big = [key for key in sm.parts if students[key] > SHARED_VENUE_LIMIT]
     for i, first in enumerate(big):
         for second in big[i + 1:]:
             if group_of[first[0]] == group_of[second[0]]:
@@ -369,21 +373,21 @@ def _soft_rules(gm: GurobiModel, sm: SessionVenueModel, state: VenueState, weigh
     # R6: a small exam part alone in a venue (no other part of the session there).
     for v, uses in uses_of.items():
         for key, use in uses:
-            if students[key] >= SMALL_EXAM_STUDENTS:
-                continue
+            if students[key] > SHARED_VENUE_LIMIT:
+                continue  # a big part is R6b
             others = [other_use for other, other_use in uses if other != key]
             alone_ = model.addVar(lb=0, name=f"alone_{key[0]}_{key[1]}_{v}")
             model.addConstr(alone_ >= use - gp.quicksum(others))
             terms.append(weights.alone * alone_)
 
-    # R6b: a small piece of a bigger part alone in a venue (small_piece_ = 1 when it seats < 30).
+    # R6b: a small piece of a big part alone in a venue (small_piece_ = 1 when it seats <= SHARED_VENUE_LIMIT).
     for v, uses in uses_of.items():
         for key, use in uses:
-            if students[key] < SMALL_EXAM_STUDENTS:
-                continue  # a small exam is R6
+            if students[key] <= SHARED_VENUE_LIMIT:
+                continue  # a small part is R6
             others = [other_use for other, other_use in uses if other != key]
             small_piece_ = model.addVar(vtype=GRB.BINARY, name=f"small_piece_{key[0]}_{key[1]}_{v}")
-            model.addConstr(sm.alloc[(*key, v)] >= SMALL_EXAM_STUDENTS * (use - small_piece_))
+            model.addConstr(sm.alloc[(*key, v)] >= (SHARED_VENUE_LIMIT + 1) * (use - small_piece_))
             alone_ = model.addVar(lb=0, name=f"alone_piece_{key[0]}_{key[1]}_{v}")
             model.addConstr(alone_ >= use + small_piece_ - 1 - gp.quicksum(others))
             terms.append(weights.alone * alone_)

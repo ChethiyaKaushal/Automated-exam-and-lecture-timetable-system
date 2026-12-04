@@ -1,7 +1,7 @@
 """Phase 1 with Gurobi: same prechecks, 5% rule, diagnostics and output as app/solver/solve.py.
 
-Two stages: the timetable model (exam rules, capacity per timeslot) gets STAGE_ONE_SHARE of the time limit;
-then one small venue model per session, in time order, shares the rest.
+Two stages: the timetable model (exam rules, capacity per timeslot), then one small venue model per
+session, in time order. stage_time_limits splits the time limit so that both stages fit inside it.
 """
 
 from dataclasses import dataclass, field
@@ -32,6 +32,16 @@ from app.solver_gurobi.venue_constraints import (
 
 # Share of the time limit for stage 1 (the timetable); the venue models of the sessions share the rest.
 STAGE_ONE_SHARE = 0.85
+# Smallest time limit of one session's venue model.
+MIN_SESSION_SECONDS = 0.2
+
+
+def stage_time_limits(time_limit_seconds: float, session_count: int) -> tuple[float, float]:
+    """(stage-1 seconds, stage-2 seconds), adding up to the time limit. Stage 2 keeps the larger of the
+    STAGE_ONE_SHARE rest and MIN_SESSION_SECONDS per session, but never more than half of the limit."""
+    reserve = max(time_limit_seconds * (1 - STAGE_ONE_SHARE), session_count * MIN_SESSION_SECONDS)
+    reserve = min(reserve, time_limit_seconds / 2)
+    return time_limit_seconds - reserve, reserve
 
 
 @dataclass
@@ -94,13 +104,13 @@ def _session_failure(gm: GurobiModel, parts: list[tuple[int, int]], gurobi_statu
 
 def _allocate_venues(gm: GurobiModel, env: gp.Env, state: VenueState, seconds: float) -> VenueResult:
     """Stage 2: one venue model per session, in solving order; each gets an equal part of the time left
-    (at least 1 s). Stops at the first session without a solution."""
+    (at least MIN_SESSION_SECONDS). Stops at the first session without a solution."""
     result = VenueResult()
     groups = session_groups(gm)
     for index, (parts, owners_pending) in enumerate(groups):
         sm = build_session_venue_model(gm, env, parts, state, owners_pending)
         try:
-            sm.model.Params.TimeLimit = max(1.0, (seconds - result.runtime) / (len(groups) - index))
+            sm.model.Params.TimeLimit = max(MIN_SESSION_SECONDS, (seconds - result.runtime) / (len(groups) - index))
             sm.model.optimize()
             result.runtime += sm.model.Runtime
             if sm.model.SolCount == 0:
@@ -144,7 +154,8 @@ def solve_gurobi(data: SolverInput, time_limit_seconds: float, weighted: bool = 
     try:
         gm = build_timetable_model(ctx, env, weighted)
         stage_one_open = True
-        stage_one_limit = time_limit_seconds * STAGE_ONE_SHARE
+        # len(ctx.sessions) is an upper bound of the sessions stage 2 can have.
+        stage_one_limit, _ = stage_time_limits(time_limit_seconds, len(ctx.sessions))
         gm.model.Params.TimeLimit = stage_one_limit
         gm.model.Params.Seed = 0
         if not weighted:
