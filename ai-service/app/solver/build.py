@@ -3,7 +3,7 @@
 from app.schemas.solver_input import SolverInput
 from app.solver.exam_constraints import add_exam_constraints, add_exam_variables, precheck_exams
 from app.solver.model import SolverContext, build_context
-from app.solver.venue_constraints import add_venue_constraints, precheck_venues
+from app.solver.venue_constraints import add_venue_constraints, add_venue_soft_rules, precheck_venues
 
 
 def build_model(data: SolverInput) -> SolverContext:
@@ -22,6 +22,9 @@ def build_model(data: SolverInput) -> SolverContext:
 
     add_exam_constraints(ctx)
     add_venue_constraints(ctx)
+    add_venue_soft_rules(ctx)
     if ctx.objective_terms:
         ctx.model.minimize(sum(ctx.objective_terms))
+    elif ctx.venue_objective_terms:
+        ctx.model.minimize(sum(ctx.venue_objective_terms))
     return ctx

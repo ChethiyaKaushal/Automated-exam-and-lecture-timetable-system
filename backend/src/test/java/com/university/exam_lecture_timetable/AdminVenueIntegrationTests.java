@@ -22,7 +22,17 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 
 import com.university.exam_lecture_timetable.dto.request.CreateSetupRequestDto;
+import com.university.exam_lecture_timetable.dto.request.DraftRequest;
+import com.university.exam_lecture_timetable.dto.request.StartAssignment;
+import com.university.exam_lecture_timetable.dto.response.ExamTimetableResponses.Saved;
+import com.university.exam_lecture_timetable.dto.response.SetupResponse;
+import com.university.exam_lecture_timetable.entity.AppUserEntity;
+import com.university.exam_lecture_timetable.entity.DepartmentEntity;
+import com.university.exam_lecture_timetable.entity.ModuleEntity;
 import com.university.exam_lecture_timetable.entity.SemesterEntity;
+import com.university.exam_lecture_timetable.entity.StudentGroupEntity;
+import com.university.exam_lecture_timetable.entity.TimetableEntity;
+import com.university.exam_lecture_timetable.entity.TimetableStatus;
 import com.university.exam_lecture_timetable.exception.ConflictException;
 
 import jakarta.persistence.EntityManager;
@@ -256,6 +266,240 @@ class AdminVenueIntegrationTests {
                         .with(csrf())
         )
                 .andExpect(status().isNoContent());
+    }
+// Test 5: Venue without bookings
+
+    @Test
+    void venueWithoutBookingsReturnsEmptyList() throws Exception {
+
+        long venueId = createVenue("Booking Test Hall");
+
+        mvc.perform(
+                get(API + "/" + venueId + "/bookings")
+                        .with(user("admin").roles("ADMIN"))
+        )
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray())
+                .andExpect(jsonPath("$").isEmpty());
+
+        mvc.perform(
+                delete(API + "/" + venueId)
+                        .with(user("admin").roles("ADMIN"))
+                        .with(csrf())
+        )
+                .andExpect(status().isNoContent());
+    }
+
+// Test 6: Non-existing venue
+    @Test
+    void bookingsForUnknownVenueReturnsNotFound() throws Exception {
+
+        mvc.perform(
+                get(API + "/" + Long.MAX_VALUE + "/bookings")
+                        .with(user("admin").roles("ADMIN"))
+        )
+                .andExpect(status().isNotFound());
+    }
+
+// Test 7: Booking API authorization
+    @Test
+    void studentCannotViewVenueBookings() throws Exception {
+
+        long venueId = createVenue("Restricted Booking Hall");
+
+        mvc.perform(
+                get(API + "/" + venueId + "/bookings")
+                        .with(user("student").roles("STUDENT"))
+        )
+                .andExpect(status().isForbidden());
+
+        mvc.perform(
+                delete(API + "/" + venueId)
+                        .with(user("admin").roles("ADMIN"))
+                        .with(csrf())
+        )
+                .andExpect(status().isNoContent());
+    }
+    // Test 8: Saved bookings and archived timetable filtering
+
+    @Test
+    void savedBookingsAreReturnedAndArchivedBookingsAreExcluded()
+            throws Exception {
+
+        long venueId = createVenue("Saved Booking Test Hall");
+
+        // Create isolated academic test data
+        List<Long> ids = tx.execute(status -> {
+
+            var admin = new AppUserEntity();
+            admin.setUsername("booking-test-admin");
+            admin.setEmail("booking-test@example.invalid");
+            admin.setPasswordHash("unused-in-this-test");
+            em.persist(admin);
+
+            var department = new DepartmentEntity();
+            department.setDepartmentName("Booking Test Department");
+            em.persist(department);
+
+            var semester = new SemesterEntity();
+            semester.setAcademicYear("2026/2027");
+            semester.setSemesterName("1");
+            semester.setStartingDate(LocalDate.of(2026, 12, 1));
+            em.persist(semester);
+
+            var module = new ModuleEntity();
+            module.setModuleCode("BT1201");
+            module.setModuleName("Booking Test Module");
+            module.setCurriculum("C-23");
+            module.setCredit(2);
+            module.setDepartment(department);
+            module.setSemester(semester);
+            em.persist(module);
+
+            var group = new StudentGroupEntity();
+            group.setSemester(semester);
+            group.setGroupSize(40);
+            group.getModules().add(module);
+            em.persist(group);
+
+            return List.of(
+                    semester.getSemesterId(),
+                    module.getModuleId()
+            );
+        });
+
+        var admin = user("booking-test-admin").roles("ADMIN");
+
+        // Create exam period
+        var request = new CreateSetupRequestDto(
+                LocalDate.of(2026, 12, 28),
+                "2026/2027",
+                LocalDate.of(2026, 12, 28),
+                "EXAM",
+                List.of(ids.get(0)),
+                List.of()
+        );
+
+        String setupBody = mvc.perform(
+                post("/api/admin/timetable-setup/setup")
+                        .with(admin)
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content(json.writeValueAsString(request))
+        )
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        long periodId = json.readValue(
+                setupBody,
+                SetupResponse.class
+        ).periodId();
+
+        String examApi = "/api/admin/exam-timetables/" + periodId;
+
+        // Enable a two-hour exam
+        mvc.perform(
+                put(examApi + "/exams/" + ids.get(1))
+                        .with(admin)
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                        {
+                            "enabled": true,
+                            "durationMinutes": 120
+                        }
+                        """)
+        )
+                .andExpect(status().isNoContent());
+
+        // Generate timetable preview
+        String previewBody = mvc.perform(
+                post(examApi + "/preview?engine=java")
+                        .with(admin)
+                        .with(csrf())
+        )
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        var preview = json.readTree(previewBody);
+
+        long requirementId = preview.get("assignments")
+                .get(0)
+                .get("requirementId")
+                .asLong();
+
+        long startTimeslotId = preview.get("assignments")
+                .get(0)
+                .get("startTimeslotId")
+                .asLong();
+
+        // Save the exam using our test venue
+        var assignment = new StartAssignment(
+                requirementId,
+                startTimeslotId,
+                List.of(venueId)
+        );
+
+        var draftRequest = new DraftRequest(
+                List.of(assignment),
+                true
+        );
+
+        String savedBody = mvc.perform(
+                post(examApi + "/drafts")
+                        .with(admin)
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content(json.writeValueAsString(draftRequest))
+        )
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        var saved = json.readValue(savedBody, Saved.class);
+
+        String bookingsApi = API + "/" + venueId + "/bookings";
+
+        // Verify saved bookings and metadata
+        mvc.perform(
+                get(bookingsApi).with(admin)
+        )
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(4))
+                .andExpect(jsonPath("$[0].venueId").value(venueId))
+                .andExpect(jsonPath("$[0].periodId").value(periodId))
+                .andExpect(jsonPath("$[0].timetableId")
+                        .value(saved.timetableId()))
+                .andExpect(jsonPath("$[0].version").value(1))
+                .andExpect(jsonPath("$[0].timetableStatus")
+                        .value("DRAFT"))
+                .andExpect(jsonPath("$[0].eventId").exists())
+                .andExpect(jsonPath("$[0].timeslotId").exists())
+                .andExpect(jsonPath("$[0].startTime").exists())
+                .andExpect(jsonPath("$[0].endTime").exists());
+
+        // Archive the saved timetable
+        tx.executeWithoutResult(status -> {
+
+            var timetable = em.find(
+                    TimetableEntity.class,
+                    saved.timetableId()
+            );
+
+            timetable.setStatus(TimetableStatus.ARCHIVED);
+        });
+
+        // Archived bookings must not be returned
+        mvc.perform(
+                get(bookingsApi).with(admin)
+        )
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
     }
 
     @ExceptionHandler(ConflictException.class)

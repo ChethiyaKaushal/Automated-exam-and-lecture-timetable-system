@@ -33,6 +33,7 @@ class SolverContext:
     exam_vars: dict = field(default_factory=dict)
     venue_vars: "VenueVars | None" = None
     objective_terms: list = field(default_factory=list)
+    venue_objective_terms: list = field(default_factory=list)
     diagnostics: list[Diagnostic] = field(default_factory=list)
 
 
@@ -72,18 +73,54 @@ def build_context(data: SolverInput) -> SolverContext:
     )
 
 
-def run(ctx: SolverContext, time_limit_seconds: float) -> RunResult:
-    """Runs the solver and returns the result."""
-    
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = float(time_limit_seconds)
-    status = _STATUS[solver.solve(ctx.model)]
+# With venue soft rules, the exam objective gets this share of the time limit and the venue
+# objective the rest.
+EXAM_OBJECTIVE_TIME_SHARE = 0.6
+SOLVED_STATUSES = (SolveStatus.OPTIMAL, SolveStatus.FEASIBLE)
 
-    has_value = bool(ctx.objective_terms) and status in (SolveStatus.OPTIMAL, SolveStatus.FEASIBLE)
+
+def _solve(model: cp_model.CpModel, seconds: float) -> tuple[cp_model.CpSolver, SolveStatus]:
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = max(float(seconds), 0.1)
+    return solver, _STATUS[solver.solve(model)]
+
+
+def run(ctx: SolverContext, time_limit_seconds: float) -> RunResult:
+    """Runs the solver and returns the result.
+
+    With both exam and venue soft rules the solve is lexicographic, like Gurobi's hierarchical
+    objectives: first the exam objective; then, with the exam objective kept at that value, the
+    venue objective. The reported objective value and bound are the exam objective's.
+    """
+    two_phase = bool(ctx.objective_terms) and bool(ctx.venue_objective_terms)
+    first_limit = time_limit_seconds * EXAM_OBJECTIVE_TIME_SHARE if two_phase else time_limit_seconds
+    solver, status = _solve(ctx.model, first_limit)
+    elapsed = solver.wall_time
+
+    has_value = bool(ctx.objective_terms) and status in SOLVED_STATUSES
+    objective_value = solver.objective_value if has_value else None
+    best_bound = solver.best_objective_bound if has_value else None
+
+    if two_phase and status in SOLVED_STATUSES:
+        model = ctx.model
+        # Start phase 2 from the phase 1 timetable, and do not let the exam objective get worse.
+        model.clear_hints()
+        for index in range(len(model.proto.variables)):
+            var = model.get_int_var_from_proto_index(index)
+            model.add_hint(var, solver.value(var))
+        model.add(sum(ctx.objective_terms) <= round(solver.objective_value))
+        model.minimize(sum(ctx.venue_objective_terms))
+        venue_solver, venue_status = _solve(model, time_limit_seconds - elapsed)
+        elapsed += venue_solver.wall_time
+        if venue_status in SOLVED_STATUSES:
+            solver = venue_solver
+            if not (status == SolveStatus.OPTIMAL and venue_status == SolveStatus.OPTIMAL):
+                status = SolveStatus.FEASIBLE
+
     return RunResult(
         solver=solver,
         status=status,
-        solve_time_seconds=solver.wall_time,
-        objective_value=solver.objective_value if has_value else None,
-        best_bound=solver.best_objective_bound if has_value else None,
+        solve_time_seconds=elapsed,
+        objective_value=objective_value,
+        best_bound=best_bound,
     )

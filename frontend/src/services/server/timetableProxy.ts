@@ -101,10 +101,17 @@ async function proxyTimetable(path: string, request?: Request, timeoutMs?: numbe
     const headers: Record<string, string> = {};
     if (isWrite && request) {
       checkOrigin(request);
-      if (method !== "DELETE" && request.headers.get("content-type")?.includes("application/json")) {
-        try { body = JSON.stringify(await request.json()); }
-        catch { throw new ServiceError("Invalid JSON request.", 400); }
-      }
+      if (method !== "DELETE") {
+  try {
+    const rawBody = await request.text();
+
+    if (rawBody.trim() !== "") {
+      body = JSON.stringify(JSON.parse(rawBody));
+    }
+  } catch {
+    throw new ServiceError("Invalid JSON request.", 400);
+  }
+}
       const csrf = await getCsrf(session);
       headers[csrf.header] = csrf.token;
       headers["Content-Type"] = "application/json";
