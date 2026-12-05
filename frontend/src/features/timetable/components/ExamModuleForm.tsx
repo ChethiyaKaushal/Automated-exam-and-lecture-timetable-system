@@ -1,6 +1,9 @@
 
 "use client";
 
+import { useEffect, useState } from "react";
+import { Lock } from "lucide-react";
+
 import type {
   ExamModuleRow,
   ExamVenueType,
@@ -17,14 +20,18 @@ import {
   splitDuration,
   toTotalMinutes,
   isValidExamDuration,
-  formatExamDuration,
 } from "@/features/timetable/utils/examDuration";
+
+import { venueApi } from "@/features/timetable/venueApi";
 
 type Props = {
   semesters: Semester[];
   modules: ExamModuleRow[];
   disabled: boolean;
   onSelectAll: (selected: boolean) => void;
+  // Shared paper groups: each group is a list of module ids that sit the same paper.
+  sharedGroups: number[][];
+  onSharedGroupsChange: (groups: number[][]) => void;
   onChange: (
     moduleId: number,
     patch: Partial<
@@ -66,7 +73,7 @@ const VENUE_TYPES: {
 ];
 
 const inputClass =
-  "mt-1 w-full rounded-lg border border-[#d9c59f] bg-white p-2 text-sm disabled:bg-slate-100";
+  "w-full rounded-lg border border-[#d9c59f] bg-white p-2 text-sm disabled:bg-slate-100";
 
 const getDepartmentName = (module: ExamModuleRow) =>
   module.departmentName?.trim() || "Unnamed department";
@@ -77,7 +84,133 @@ export default function ExamModuleForm({
   disabled,
   onChange,
   onSelectAll,
+  sharedGroups,
+  onSharedGroupsChange,
 }: Props) {
+  // Modules ticked in the Shared paper column, waiting for Add.
+  const [picked, setPicked] = useState<number[]>([]);
+
+  // Groups ticked in the groups list, waiting for Remove.
+  const [pickedGroups, setPickedGroups] = useState<string[]>([]);
+
+  const [sharedError, setSharedError] = useState("");
+
+  // Venue types that have at least one exam venue (null = unknown, show all).
+  const [examVenueTypes, setExamVenueTypes] =
+    useState<ExamVenueType[] | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    venueApi
+      .list(controller.signal)
+      .then(venues => {
+        const types = new Set(
+          venues
+            .filter(
+              venue =>
+                venue.isAvailableForExams &&
+                (venue.examCapacity ?? 0) > 0
+            )
+            .map(venue => venue.venueType)
+        );
+
+        const usable = VENUE_TYPES
+          .map(venue => venue.value)
+          .filter(type => types.has(type));
+
+        setExamVenueTypes(usable.length ? usable : null);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setExamVenueTypes(null);
+        }
+      });
+
+    return () => controller.abort();
+  }, []);
+
+  const moduleById = new Map(
+    modules.map(module => [module.moduleId, module])
+  );
+
+  const groupOf = new Map<number, number>();
+
+  sharedGroups.forEach((group, index) =>
+    group.forEach(moduleId => groupOf.set(moduleId, index))
+  );
+
+  const groupKey = (group: number[]) => group.join("-");
+
+  // Only ticked modules that still have an exam and are not in a group yet.
+  const pickedNow = picked.filter(
+    moduleId =>
+      moduleById.get(moduleId)?.hasExam &&
+      !groupOf.has(moduleId)
+  );
+
+  const describe = (moduleId: number) => {
+    const row = moduleById.get(moduleId);
+
+    if (!row) return `Module ${moduleId}`;
+
+    return row.curriculum
+      ? `${row.moduleCode} (${row.curriculum})`
+      : row.moduleCode;
+  };
+
+  function togglePick(moduleId: number, checked: boolean) {
+    setSharedError("");
+    setPicked(current =>
+      checked
+        ? [...current, moduleId]
+        : current.filter(id => id !== moduleId)
+    );
+  }
+
+  function addGroup() {
+    if (pickedNow.length < 2) {
+      setSharedError(
+        "Tick at least two modules that have an exam, then click Add."
+      );
+      return;
+    }
+
+    const venueTypes = new Set(
+      pickedNow.map(
+        moduleId =>
+          moduleById.get(moduleId)?.requiredVenueType ?? null
+      )
+    );
+
+    if (venueTypes.size > 1) {
+      setSharedError(
+        "Modules in a shared paper group must have the same required venue type."
+      );
+      return;
+    }
+
+    onSharedGroupsChange([...sharedGroups, pickedNow]);
+    setPicked([]);
+    setSharedError("");
+  }
+
+  function removePickedGroups() {
+    onSharedGroupsChange(
+      sharedGroups.filter(
+        group => !pickedGroups.includes(groupKey(group))
+      )
+    );
+    setPickedGroups([]);
+  }
+
+  const venueOptions = (current: ExamVenueType | null | undefined) =>
+    VENUE_TYPES.filter(
+      venue =>
+        examVenueTypes === null ||
+        examVenueTypes.includes(venue.value) ||
+        venue.value === current
+    );
   const selectedCount = modules.filter(
     module => module.hasExam
   ).length;
@@ -173,7 +306,7 @@ export default function ExamModuleForm({
 
             </header>
 
-            <div className="space-y-5 bg-[#fcf9f2] p-3 sm:p-5">
+            <div className="space-y-4 bg-[#fcf9f2] p-2 sm:p-3">
 
               {!semesterModules.length && (
                 <p className="py-3 text-sm text-slate-500">
@@ -242,48 +375,68 @@ export default function ExamModuleForm({
 
                       <table
                         aria-labelledby={headingId}
-                        className="w-full min-w-[1150px] table-fixed text-left text-sm"
+                        className="w-full min-w-[1000px] table-fixed text-left text-sm"
                       >
 
                         <colgroup>
-                          <col className="w-28" />
+                          <col className="w-[8%]" />
                           <col />
-                          <col className="w-24" />
-                          <col className="w-20" />
-                          <col className="w-60" />
-                          <col className="w-36" />
-                          <col className="w-52" />
+                          <col className="w-[7%]" />
+                          <col className="w-[6%]" />
+                          <col className="w-[16%]" />
+                          <col className="w-[9%]" />
+                          <col className="w-[14%]" />
+                          <col className="w-[11%]" />
                         </colgroup>
 
                         <thead className="border-b border-[#ebdcb9] bg-[#fbf7ee] text-xs text-[#7a4a1d]">
 
                           <tr>
-                            <th scope="col" className="px-4 py-3">
+                            <th scope="col" className="px-3 py-3">
                               Module code
                             </th>
 
-                            <th scope="col" className="px-4 py-3">
+                            <th scope="col" className="px-3 py-3">
                               Module name
                             </th>
 
-                            <th scope="col" className="px-4 py-3">
+                            <th scope="col" className="px-3 py-3">
                               Curriculum
                             </th>
 
-                            <th scope="col" className="px-4 py-3 text-center">
+                            <th scope="col" className="px-3 py-3 text-center">
                               Has exam
                             </th>
 
-                            <th scope="col" className="px-4 py-3 text-center">
+                            <th scope="col" className="px-3 py-3 text-center">
                               Exam duration
                             </th>
 
-                            <th scope="col" className="px-4 py-3">
-                              Exam gap days
+                            <th scope="col" className="px-3 py-3">
+                              Exam days gap
                             </th>
 
-                            <th scope="col" className="px-4 py-3">
+                            <th scope="col" className="px-3 py-3">
                               Required venue type
+                              <span className="block text-[10px] font-normal text-[#7a4a1d]">
+                                Only for exams that need fixed rooms
+                              </span>
+                            </th>
+
+                            <th scope="col" className="px-3 py-3">
+                              <div className="flex items-center justify-between gap-2">
+                                <span>Shared paper</span>
+
+                                <button
+                                  type="button"
+                                  onClick={addGroup}
+                                  disabled={disabled || pickedNow.length < 2}
+                                  title="Make a shared paper group from the ticked modules"
+                                  className="rounded-md bg-[#4b2a0a] px-2 py-1 text-[11px] font-semibold text-white disabled:opacity-40"
+                                >
+                                  Add
+                                </button>
+                              </div>
                             </th>
                           </tr>
 
@@ -336,22 +489,22 @@ export default function ExamModuleForm({
 
                                 <th
                                   scope="row"
-                                  className="px-4 py-3 align-middle font-semibold text-[#4b2a0a] [overflow-wrap:anywhere]"
+                                  className="px-3 py-3 align-middle font-semibold text-[#4b2a0a] [overflow-wrap:anywhere]"
                                 >
                                   {module.moduleCode}
                                 </th>
 
-                                <td className="px-4 py-3 align-middle [overflow-wrap:anywhere]">
+                                <td className="px-3 py-3 align-middle [overflow-wrap:anywhere]">
                                   {module.moduleName}
                                 </td>
 
-                                <td className="px-4 py-3 align-middle text-xs text-slate-500 [overflow-wrap:anywhere]">
+                                <td className="px-3 py-3 align-middle text-xs text-slate-500 [overflow-wrap:anywhere]">
                                   {module.curriculum || "-"}
                                 </td>
 
                                 {/* Has exam */}
 
-                                <td className="px-4 py-3 text-center align-middle">
+                                <td className="px-3 py-3 text-center align-middle">
 
                                   <input
                                     aria-label={`Has exam for ${label}`}
@@ -374,15 +527,11 @@ export default function ExamModuleForm({
 
                                 {/* Hours and minutes */}
 
-                                <td className="px-4 py-3 align-middle">
+                                <td className="px-3 py-3 align-middle">
 
                                   <div className="grid grid-cols-2 gap-2">
 
-                                    <label className="text-xs font-semibold text-[#7a4a1d]">
-
-                                      Hours
-
-                                      <select
+                                  <select
                                         aria-label={`Exam hours for ${label}`}
                                         aria-invalid={
                                           module.hasExam &&
@@ -424,13 +573,8 @@ export default function ExamModuleForm({
 
                                       </select>
 
-                                    </label>
 
-                                    <label className="text-xs font-semibold text-[#7a4a1d]">
-
-                                      Minutes
-
-                                      <select
+                                  <select
                                         aria-label={`Exam minutes for ${label}`}
                                         aria-invalid={
                                           module.hasExam &&
@@ -472,16 +616,9 @@ export default function ExamModuleForm({
 
                                       </select>
 
-                                    </label>
 
                                   </div>
 
-                                  {module.hasExam &&
-                                    validDuration && (
-                                      <p className="mt-2 text-center text-xs font-semibold text-green-700">
-                                        Total: {formatExamDuration(duration)}
-                                      </p>
-                                    )}
 
                                   {module.hasExam &&
                                     !validDuration && (
@@ -501,18 +638,14 @@ export default function ExamModuleForm({
 
                                 {/* Exam gap days */}
 
-                                <td className="px-4 py-3 align-middle">
+                                <td className="px-3 py-3 align-middle">
 
-                                  <label className="text-xs font-semibold text-[#7a4a1d]">
-
-                                    Days
-
-                                    <input
+                              <input
                                       type="number"
                                       min={0}
                                       max={2147483647}
                                       step={1}
-                                      placeholder="Optional"
+                                      placeholder="None"
                                       aria-label={`Exam gap days for ${label}`}
                                       aria-invalid={
                                         module.hasExam &&
@@ -542,7 +675,6 @@ export default function ExamModuleForm({
                                       className={inputClass}
                                     />
 
-                                  </label>
 
                                   {module.hasExam &&
                                     !validGap && (
@@ -560,13 +692,9 @@ export default function ExamModuleForm({
 
                                 {/* Required venue type */}
 
-                                <td className="px-4 py-3 align-middle">
+                                <td className="px-3 py-3 align-middle">
 
-                                  <label className="text-xs font-semibold text-[#7a4a1d]">
-
-                                    Venue type
-
-                                    <select
+                              <select
                                       aria-label={`Required venue type for ${label}`}
                                       disabled={fieldsDisabled}
                                       value={
@@ -589,10 +717,10 @@ export default function ExamModuleForm({
                                     >
 
                                       <option value="">
-                                        Any suitable venue
+                                        Any venue
                                       </option>
 
-                                      {VENUE_TYPES.map(venue => (
+                                      {venueOptions(module.requiredVenueType).map(venue => (
                                         <option
                                           key={venue.value}
                                           value={venue.value}
@@ -603,7 +731,42 @@ export default function ExamModuleForm({
 
                                     </select>
 
-                                  </label>
+
+                                </td>
+
+                                {/* Shared paper */}
+
+                                <td className="px-3 py-3 align-middle">
+
+                                  {groupOf.has(module.moduleId) ? (
+                                    <span
+                                      title="Remove the group below to change it"
+                                      className="inline-flex items-center gap-1 rounded-full bg-[#f4e7c8] px-2 py-1 text-xs font-semibold text-[#4b2a0a]"
+                                    >
+                                      <Lock
+                                        className="h-3 w-3"
+                                        aria-hidden="true"
+                                      />
+                                      Group {(groupOf.get(module.moduleId) ?? 0) + 1}
+                                    </span>
+                                  ) : (
+                                    <input
+                                      type="checkbox"
+                                      aria-label={`Add ${label} to a shared paper group`}
+                                      disabled={fieldsDisabled}
+                                      checked={
+                                        module.hasExam &&
+                                        picked.includes(module.moduleId)
+                                      }
+                                      onChange={event =>
+                                        togglePick(
+                                          module.moduleId,
+                                          event.target.checked
+                                        )
+                                      }
+                                      className="h-4 w-4 accent-[#4b2a0a]"
+                                    />
+                                  )}
 
                                 </td>
 
@@ -626,6 +789,97 @@ export default function ExamModuleForm({
           </section>
         );
       })}
+
+      {/* Shared paper groups */}
+
+      <section
+        aria-labelledby="shared-paper-groups-heading"
+        className="rounded-2xl border border-[#d9c59f] bg-white p-4 sm:p-5"
+      >
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+
+          <div>
+            <h3
+              id="shared-paper-groups-heading"
+              className="text-base font-bold text-[#4b2a0a]"
+            >
+              Shared paper groups
+            </h3>
+
+            <p className="mt-1 text-xs text-slate-600">
+              Tick the modules that sit the same paper in the
+              Shared paper column and click Add. Modules in a
+              group start at the same time. Groups are not saved
+              to the server yet.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={removePickedGroups}
+            disabled={disabled || !pickedGroups.length}
+            className="rounded-lg border border-[#d9c59f] px-3 py-2 text-xs font-semibold text-[#7a4a1d] hover:bg-[#fbf7ee] disabled:opacity-40"
+          >
+            Remove selected
+          </button>
+
+        </div>
+
+        {sharedError && (
+          <p
+            role="alert"
+            className="mt-3 text-xs text-red-700"
+          >
+            {sharedError}
+          </p>
+        )}
+
+        {!sharedGroups.length ? (
+          <p className="mt-3 text-sm text-slate-500">
+            No shared paper groups yet.
+          </p>
+        ) : (
+          <ul className="mt-3 space-y-2">
+
+            {sharedGroups.map((group, index) => {
+              const key = groupKey(group);
+
+              return (
+                <li key={key}>
+
+                  <label className="flex cursor-pointer flex-wrap items-center gap-3 rounded-lg border border-[#ebdcb9] bg-[#fcf9f2] px-3 py-2 text-sm">
+
+                    <input
+                      type="checkbox"
+                      disabled={disabled}
+                      checked={pickedGroups.includes(key)}
+                      onChange={event =>
+                        setPickedGroups(current =>
+                          event.target.checked
+                            ? [...current, key]
+                            : current.filter(item => item !== key)
+                        )
+                      }
+                      className="h-4 w-4 accent-[#4b2a0a]"
+                    />
+
+                    <span className="font-semibold text-[#4b2a0a]">
+                      Group {index + 1}:
+                    </span>
+
+                    <span>{group.map(describe).join(", ")}</span>
+
+                  </label>
+
+                </li>
+              );
+            })}
+
+          </ul>
+        )}
+
+      </section>
 
     </div>
   );
