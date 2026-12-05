@@ -160,8 +160,9 @@ def test_generate_returns_explanation_and_steps():
 
 
 def test_explanation_can_be_turned_off():
+    # CP-SAT, so this test does not need Gurobi.
     body = TestClient(app).post("/v1/exam-timetables/generate",
-                                json={"input": SMALL_INPUT, "options": {"explain": False}}).json()
+                                json={"input": SMALL_INPUT, "options": {"explain": False, "solver": "cp-sat"}}).json()
 
     assert body["explanation"] is None
-    assert body["output"]["status"] == "MODEL_INVALID"  # solver not connected yet
+    assert body["output"]["status"] in ("OPTIMAL", "FEASIBLE")  # the CP-SAT solver is connected
