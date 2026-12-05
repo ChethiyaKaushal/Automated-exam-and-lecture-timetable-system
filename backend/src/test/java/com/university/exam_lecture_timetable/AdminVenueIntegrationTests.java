@@ -43,7 +43,8 @@ import tools.jackson.databind.json.JsonMapper;
     "spring.datasource.username=sa",
     "spring.datasource.password=",
     "spring.jpa.hibernate.ddl-auto=create-drop",
-    "spring.flyway.enabled=false"
+    "spring.flyway.enabled=false",
+    "timetable.slots.grid-job.enabled=false"
 })
 @AutoConfigureMockMvc
 class AdminVenueIntegrationTests {

@@ -27,6 +27,7 @@ import com.university.exam_lecture_timetable.repository.EventAllocationRepositor
 import com.university.exam_lecture_timetable.repository.ExamRequirementRepository;
 import com.university.exam_lecture_timetable.repository.StudentGroupRepository;
 import com.university.exam_lecture_timetable.repository.StudentGroupRepository.ModuleGroupMember;
+import com.university.exam_lecture_timetable.repository.HolidayRepository;
 import com.university.exam_lecture_timetable.repository.TimeslotRepository;
 import com.university.exam_lecture_timetable.repository.VenueAvailabilityRepository;
 import com.university.exam_lecture_timetable.repository.VenueRepository;
@@ -48,6 +49,7 @@ class ExamSchedulingInputServiceSolverTests {
     private final ExamRequirementRepository exams = mock(ExamRequirementRepository.class);
     private final StudentGroupRepository groups = mock(StudentGroupRepository.class);
     private final TimeslotRepository timeslots = mock(TimeslotRepository.class);
+    private final HolidayRepository holidays = mock(HolidayRepository.class);
     private final VenueRepository venues = mock(VenueRepository.class);
     private final VenueAvailabilityRepository availability = mock(VenueAvailabilityRepository.class);
     private final EventAllocationRepository allocations = mock(EventAllocationRepository.class);
@@ -59,12 +61,16 @@ class ExamSchedulingInputServiceSolverTests {
     @BeforeEach
     void setUp() {
         service = new ExamSchedulingInputService(
-                periods, exams, groups, timeslots, venues, availability, allocations, conflicts);
+                periods, exams, groups,
+                new ExamTimeslotService(timeslots, holidays, mock(TimeslotGridService.class), ""),
+                venues, availability, allocations, conflicts);
 
         var semester = new SemesterEntity();
         semester.setSemesterId(1L);
         var period = new CalendarPeriodEntity();
         period.setPeriodId(1L);
+        period.setStartingDate(LocalDate.of(2026, 12, 1));
+        period.setEndDate(LocalDate.of(2026, 12, 1));
         period.setSemesters(Set.of(semester));
         when(periods.findById(1L)).thenReturn(java.util.Optional.of(period));
 
@@ -88,7 +94,17 @@ class ExamSchedulingInputServiceSolverTests {
             slot.setEndTime(LocalTime.of(9, 30).plusMinutes(30L * i));
             slots.add(slot);
         }
-        when(timeslots.findByPeriod_PeriodIdOrderByDateAscTimeslotAsc(1L)).thenReturn(slots);
+        // The shared grid also has slots outside the exam sessions; they must not reach the solver.
+        var early = new TimeslotEntity();
+        early.setTimeslotId(99L);
+        early.setDate(LocalDate.of(2026, 12, 1));
+        early.setStartTime(LocalTime.of(7, 0));
+        early.setEndTime(LocalTime.of(7, 30));
+        var grid = new ArrayList<TimeslotEntity>();
+        grid.add(early);
+        grid.addAll(slots);
+        when(timeslots.findByDateBetweenOrderByDateAscStartTimeAsc(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 1)))
+                .thenReturn(grid);
 
         when(venues.findByIsAvailableForExamsTrue()).thenReturn(List.of(
                 venue(2, "NCC", VenueType.LECTURE_HALL, 140, 1),
@@ -96,9 +112,11 @@ class ExamSchedulingInputServiceSolverTests {
                 venue(3, "NO-CAP", VenueType.LECTURE_HALL, null, 1)));
 
         var blocked = new VenueAvailabilityEntity(venues.findByIsAvailableForExamsTrue().getFirst(), slots.get(2), false);
-        when(availability.findByTimeslot_Period_PeriodIdAndIsAvailableFalse(1L)).thenReturn(List.of(blocked));
-        when(allocations.findBookedSlots(eq(1L), any(), eq(TimetableStatus.ARCHIVED)))
-                .thenReturn(List.<BookedSlot>of(new Booked(2L, 5L), new Booked(2L, 3L)));
+        var blockedEarly = new VenueAvailabilityEntity(venues.findByIsAvailableForExamsTrue().getFirst(), early, false);
+        when(availability.findByTimeslot_DateBetweenAndIsAvailableFalse(any(), any()))
+                .thenReturn(List.of(blocked, blockedEarly));
+        when(allocations.findBookedSlots(any(), any(), any(), eq(TimetableStatus.ARCHIVED)))
+                .thenReturn(List.<BookedSlot>of(new Booked(2L, 5L), new Booked(2L, 3L), new Booked(2L, 99L)));
         when(conflicts.findConflictPairs(any(), any())).thenReturn(List.of(
                 new ConflictPair(101L, 103L, ConflictType.DIFFERENT_DAY, true, true)));
     }
@@ -129,7 +147,8 @@ class ExamSchedulingInputServiceSolverTests {
         var ncc = input.venues().get(1);
         assertEquals(VenueType.LECTURE_HALL, ncc.venueType());
         assertEquals(1, ncc.priority());
-        // slot 3 is marked unavailable AND booked; slot 5 is booked by another timetable.
+        // slot 3 is marked unavailable AND booked; slot 5 is booked by another timetable;
+        // slot 99 (07:00, outside the exam sessions) is blocked and booked but is not an exam slot.
         assertEquals(List.of(3L, 5L), ncc.unavailableTimeslotIds());
         assertEquals(List.of(), input.venues().getFirst().unavailableTimeslotIds());
     }
@@ -137,7 +156,15 @@ class ExamSchedulingInputServiceSolverTests {
     @Test
     void bookedSlotsIgnoreTheExamsBeingScheduled() {
         service.loadSolverInput(1L);
-        verify(allocations).findBookedSlots(1L, Set.of(101L, 102L, 103L), TimetableStatus.ARCHIVED);
+        verify(allocations).findBookedSlots(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 1),
+                Set.of(101L, 102L, 103L), TimetableStatus.ARCHIVED);
+    }
+
+    @Test
+    void onlyExamSessionSlotsAreSentToTheSolver() {
+        SolverInput input = service.loadSolverInput(1L);
+        assertEquals(List.of(1L, 2L, 3L, 4L, 5L, 6L),
+                input.timeslots().stream().map(SolverInput.Slot::timeslotId).toList());
     }
 
     @Test

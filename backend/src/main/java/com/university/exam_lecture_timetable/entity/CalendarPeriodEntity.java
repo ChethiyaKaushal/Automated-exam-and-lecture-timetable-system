@@ -42,8 +42,5 @@ public class CalendarPeriodEntity {
     private Set<SemesterEntity> semesters = new HashSet<>();
 
     @OneToMany(mappedBy = "period")
-    private Set<TimeslotEntity> timeslots = new HashSet<>();
-
-    @OneToMany(mappedBy = "period")
     private Set<TimetableEntity> timetables = new HashSet<>();
 }

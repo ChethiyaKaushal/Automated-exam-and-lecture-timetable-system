@@ -210,23 +210,17 @@ BEGIN
 
   IF EXISTS (
     SELECT 1 FROM public.timeslot t
-    WHERE t.period_id = period_key
+    WHERE t.date BETWEEN start_date AND finish_date
       AND (
-        t.date NOT BETWEEN start_date AND finish_date
-        OR extract(isodow FROM t.date) NOT BETWEEN 1 AND 5
-        OR t.date IN (DATE '2026-12-23', DATE '2026-12-25')
-        OR t.start_time IS NULL OR t.end_time IS NULL
+        t.start_time IS NULL OR t.end_time IS NULL
         OR t.end_time - t.start_time <> interval '30 minutes'
         OR extract(minute FROM t.start_time) NOT IN (0, 30)
         OR extract(second FROM t.start_time) <> 0
         OR t.timeslot <> to_char(t.date + t.start_time, 'HH24:MI')
-        OR NOT (
-          (t.start_time >= time '09:00' AND t.end_time <= time '12:00')
-          OR (t.start_time >= time '13:30' AND t.end_time <= time '18:00')
-        )
+        OR t.start_time < time '06:00' OR t.end_time > time '21:00'
       )
   ) THEN
-    RAISE EXCEPTION 'Existing timeslots do not match the December exam grid. No seed changes were committed.';
+    RAISE EXCEPTION 'Existing timeslots do not match the 06:00-21:00 time grid. No seed changes were committed.';
   END IF;
 
   FOR exam_row IN SELECT * FROM sprint1_exam_seed ORDER BY semester_number, module_code, module_name, curriculum LOOP
@@ -266,29 +260,48 @@ BEGIN
     ON CONFLICT (requirement_id) DO NOTHING;
   END LOOP;
 
-  -- 30-minute grid. Keep 12:00–13:30 free so consecutive slots cannot cross lunch.
-  INSERT INTO public.timeslot (period_id, date, timeslot, start_time, end_time)
-  SELECT period_key, d.day::date, to_char(d.day + i.slot * interval '30 minutes' + interval '9 hours', 'HH24:MI'),
-    time '09:00' + i.slot * interval '30 minutes',
-    time '09:00' + (i.slot + 1) * interval '30 minutes'
+  -- Shared time grid: 30-minute slots 06:00-21:00 on every day of the period (weekends too).
+  -- Needs database/migration/2026-12-05-timeslot-grid.sql (or a fresh schema from the backend).
+  INSERT INTO public.timeslot (date, timeslot, start_time, end_time)
+  SELECT d.day::date, to_char(time '06:00' + i.slot * interval '30 minutes', 'HH24:MI'),
+    time '06:00' + i.slot * interval '30 minutes',
+    time '06:00' + (i.slot + 1) * interval '30 minutes'
   FROM generate_series(start_date::timestamp, finish_date::timestamp, interval '1 day') AS d(day)
-  CROSS JOIN generate_series(0, 17) AS i(slot)
-  WHERE extract(isodow FROM d.day) BETWEEN 1 AND 5
-    AND d.day::date NOT IN (DATE '2026-12-23', DATE '2026-12-25')
-    AND i.slot NOT BETWEEN 6 AND 8
-  ON CONFLICT (period_id, date, timeslot) DO NOTHING;
+  CROSS JOIN generate_series(0, 29) AS i(slot)
+  ON CONFLICT (date, start_time) DO NOTHING;
 
-  IF (SELECT count(*) FROM public.timeslot t WHERE t.period_id = period_key) <> 315 THEN
+  -- Holidays of this period (university-wide holiday table).
+  INSERT INTO public.holiday (date, name, source)
+  VALUES (DATE '2026-12-23', 'Poya day', 'MANUAL'), (DATE '2026-12-25', 'Christmas', 'MANUAL')
+  ON CONFLICT (date) DO NOTHING;
+
+  -- Exam view: weekdays that are not holidays, 09:00-12:00 and 13:30-18:00 (see ExamTimeslotService).
+  IF (SELECT count(*) FROM public.timeslot t
+      WHERE t.date BETWEEN start_date AND finish_date
+        AND extract(isodow FROM t.date) BETWEEN 1 AND 5
+        AND t.date NOT IN (SELECT h.date FROM public.holiday h)
+        AND ((t.start_time >= time '09:00' AND t.end_time <= time '12:00')
+          OR (t.start_time >= time '13:30' AND t.end_time <= time '18:00'))) <> 315 THEN
     RAISE EXCEPTION 'Expected 315 exam timeslots. No seed changes were committed.';
   END IF;
 END $$;
 
 COMMIT;
 
+-- Exam view of the grid: weekdays that are not holidays, 09:00-12:00 and 13:30-18:00.
+WITH exam_slots AS (
+  SELECT t.* FROM public.timeslot t
+  WHERE extract(isodow FROM t.date) BETWEEN 1 AND 5
+    AND t.date NOT IN (SELECT h.date FROM public.holiday h)
+    AND ((t.start_time >= time '09:00' AND t.end_time <= time '12:00')
+      OR (t.start_time >= time '13:30' AND t.end_time <= time '18:00'))
+)
 SELECT p.period_id, p.period_name,
   (SELECT count(*) FROM public.calendar_period_semester s WHERE s.period_id = p.period_id) AS semesters,
-  (SELECT count(DISTINCT t.date) FROM public.timeslot t WHERE t.period_id = p.period_id) AS exam_days,
-  (SELECT count(*) FROM public.timeslot t WHERE t.period_id = p.period_id) AS timeslots,
+  (SELECT count(DISTINCT t.date) FROM exam_slots t
+   WHERE t.date BETWEEN p.starting_date AND p.end_date) AS exam_days,
+  (SELECT count(*) FROM exam_slots t
+   WHERE t.date BETWEEN p.starting_date AND p.end_date) AS timeslots,
   (SELECT count(*) FROM public.event_requirement e
    JOIN public.exam_requirement x ON x.requirement_id = e.requirement_id
    WHERE e.period_id = p.period_id AND e.requirement_type = 'EXAM' AND x.has_exam) AS active_exams

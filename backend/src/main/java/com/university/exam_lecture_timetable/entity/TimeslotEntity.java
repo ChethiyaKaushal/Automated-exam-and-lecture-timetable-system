@@ -14,12 +14,14 @@ import java.util.Set;
 @Getter
 @Setter
 @NoArgsConstructor
+// One shared grid of 30-minute slots (06:00-21:00 every day), not tied to a calendar period.
+// A period uses the slots whose date falls inside its date range.
 @Table(
         name = "timeslot",
         uniqueConstraints = {
                 @UniqueConstraint(
-                        name = "uk_timeslot_period_date_slot",
-                        columnNames = {"period_id", "date", "timeslot"}
+                        name = "uk_timeslot_date_start",
+                        columnNames = {"date", "start_time"}
                 )
         }
 )
@@ -41,11 +43,6 @@ public class TimeslotEntity {
 
     @Column(name = "date", nullable = false)
     private LocalDate date;
-
-    // Timeslot -> CalendarPeriod
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "period_id", nullable = false)
-    private CalendarPeriodEntity period;
 
     // Timeslot -> EventSlot
     @OneToMany(mappedBy = "timeslot", fetch = FetchType.LAZY)
