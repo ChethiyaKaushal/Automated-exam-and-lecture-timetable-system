@@ -275,23 +275,24 @@ BEGIN
   VALUES (DATE '2026-12-23', 'Poya day', 'MANUAL'), (DATE '2026-12-25', 'Christmas', 'MANUAL')
   ON CONFLICT (date) DO NOTHING;
 
-  -- Exam view: weekdays that are not holidays, 09:00-12:00 and 13:30-18:00 (see ExamTimeslotService).
+  -- Exam view: Monday-Saturday that are not holidays, 09:00-12:00 and 13:30-18:00 (see ExamTimeslotService).
+  -- December 2026: 27 days without Sundays - 2 holidays = 25 days x 15 slots = 375.
   IF (SELECT count(*) FROM public.timeslot t
       WHERE t.date BETWEEN start_date AND finish_date
-        AND extract(isodow FROM t.date) BETWEEN 1 AND 5
+        AND extract(isodow FROM t.date) BETWEEN 1 AND 6
         AND t.date NOT IN (SELECT h.date FROM public.holiday h)
         AND ((t.start_time >= time '09:00' AND t.end_time <= time '12:00')
-          OR (t.start_time >= time '13:30' AND t.end_time <= time '18:00'))) <> 315 THEN
-    RAISE EXCEPTION 'Expected 315 exam timeslots. No seed changes were committed.';
+          OR (t.start_time >= time '13:30' AND t.end_time <= time '18:00'))) <> 375 THEN
+    RAISE EXCEPTION 'Expected 375 exam timeslots. No seed changes were committed.';
   END IF;
 END $$;
 
 COMMIT;
 
--- Exam view of the grid: weekdays that are not holidays, 09:00-12:00 and 13:30-18:00.
+-- Exam view of the grid: Monday-Saturday that are not holidays, 09:00-12:00 and 13:30-18:00.
 WITH exam_slots AS (
   SELECT t.* FROM public.timeslot t
-  WHERE extract(isodow FROM t.date) BETWEEN 1 AND 5
+  WHERE extract(isodow FROM t.date) BETWEEN 1 AND 6
     AND t.date NOT IN (SELECT h.date FROM public.holiday h)
     AND ((t.start_time >= time '09:00' AND t.end_time <= time '12:00')
       OR (t.start_time >= time '13:30' AND t.end_time <= time '18:00'))

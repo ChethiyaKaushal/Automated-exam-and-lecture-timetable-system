@@ -62,7 +62,7 @@ class ExamSchedulingInputServiceSolverTests {
     void setUp() {
         service = new ExamSchedulingInputService(
                 periods, exams, groups,
-                new ExamTimeslotService(timeslots, holidays, mock(TimeslotGridService.class), ""),
+                new ExamTimeslotService(timeslots, holidays, mock(HolidayService.class), mock(TimeslotGridService.class)),
                 venues, availability, allocations, conflicts);
 
         var semester = new SemesterEntity();

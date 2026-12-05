@@ -16,6 +16,8 @@ import java.util.stream.Collectors;
 @Service
 public class ExamSchedulingInputService {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ExamSchedulingInputService.class);
+
     private final CalendarPeriodRepository periodRepository;
     private final ExamRequirementRepository examRepository;
     private final StudentGroupRepository groupRepository;
@@ -193,6 +195,11 @@ public class ExamSchedulingInputService {
                 throw new ExamTimetableReviewException("Timeslot " + slot.getTimeslotId() + " has invalid date or times.");
             }
         }
+        var notLoaded = examTimeslots.monthsWithoutImportedHolidays(period);
+        if (!notLoaded.isEmpty()) {
+            log.warn("Exam period {}: no public holidays are loaded for {}. Exams may be placed on a Poya day "
+                    + "or public holiday; check the holiday table before generating.", periodId, notLoaded);
+        }
         List<LocalDate> missing = missingExamDays(period, slots);
         if (!missing.isEmpty()) {
             throw new ExamTimetableReviewException("These exam days have no time slots: " + missing
@@ -208,7 +215,7 @@ public class ExamSchedulingInputService {
                 .toList();
     }
 
-    // Weekdays in the period with at least one exam slot on some day but none on this one (grid gap),
+    // Exam days (Monday-Saturday) in the period that have no exam slot (a gap in the grid),
     // ignoring days that have no slots because they are holidays (examSlots already dropped them).
     private List<LocalDate> missingExamDays(CalendarPeriodEntity period, List<TimeslotEntity> slots) {
         Set<LocalDate> withSlots = slots.stream().map(TimeslotEntity::getDate).collect(Collectors.toSet());

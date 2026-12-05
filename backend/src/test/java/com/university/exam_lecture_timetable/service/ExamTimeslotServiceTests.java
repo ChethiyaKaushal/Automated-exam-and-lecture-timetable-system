@@ -17,24 +17,25 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 
 class ExamTimeslotServiceTests {
 
     // 2026-12-04 Friday, 05 Saturday, 06 Sunday, 07 Monday, 08 Tuesday.
     private static final LocalDate FRIDAY = LocalDate.of(2026, 12, 4);
+    private static final LocalDate SATURDAY = LocalDate.of(2026, 12, 5);
     private static final LocalDate MONDAY = LocalDate.of(2026, 12, 7);
     private static final LocalDate TUESDAY = LocalDate.of(2026, 12, 8);
 
     private final TimeslotRepository timeslots = mock(TimeslotRepository.class);
     private final HolidayRepository holidays = mock(HolidayRepository.class);
     private final TimeslotGridService grid = mock(TimeslotGridService.class);
+    private final HolidayService holidayService = mock(HolidayService.class);
     private ExamTimeslotService service;
     private CalendarPeriodEntity period;
 
     @BeforeEach
     void setUp() {
-        service = new ExamTimeslotService(timeslots, holidays, grid, "2026-12-08");
+        service = new ExamTimeslotService(timeslots, holidays, holidayService, grid);
         period = new CalendarPeriodEntity();
         period.setStartingDate(FRIDAY);
         period.setEndDate(TUESDAY);
@@ -56,12 +57,13 @@ class ExamTimeslotServiceTests {
     }
 
     @Test
-    void keepsOnlyTheTwoExamSessionsOnWeekdays() {
+    void keepsOnlyTheTwoExamSessionsFromMondayToSaturday() {
         var slots = service.examSlots(period);
 
-        // Friday, Monday, Tuesday-is-a-configured-holiday -> Friday and Monday, 6 + 9 slots each.
-        assertEquals(30, slots.size());
-        assertEquals(List.of(FRIDAY, MONDAY), slots.stream().map(TimeslotEntity::getDate).distinct().toList());
+        // Friday, Saturday, Monday, Tuesday (Sunday is off) -> 4 days x (6 + 9) slots.
+        assertEquals(60, slots.size());
+        assertEquals(List.of(FRIDAY, SATURDAY, MONDAY, TUESDAY),
+                slots.stream().map(TimeslotEntity::getDate).distinct().toList());
         var monday = slots.stream().filter(s -> s.getDate().equals(MONDAY)).toList();
         assertEquals(LocalTime.of(9, 0), monday.getFirst().getStartTime());
         assertEquals(LocalTime.of(11, 30), monday.get(5).getStartTime());
@@ -71,46 +73,40 @@ class ExamTimeslotServiceTests {
 
     @Test
     void holidayTableDatesAreSkipped() {
-        when(holidays.findByDateBetween(FRIDAY, TUESDAY))
-                .thenReturn(List.of(new HolidayEntity(MONDAY, "Poya", HolidaySource.MANUAL)));
+        when(holidays.findByDateBetween(FRIDAY, TUESDAY)).thenReturn(List.of(
+                new HolidayEntity(MONDAY, "Poya", HolidaySource.IMPORTED),
+                new HolidayEntity(TUESDAY, "Faculty day", HolidaySource.MANUAL)));
 
         var dates = service.examSlots(period).stream().map(TimeslotEntity::getDate).distinct().toList();
 
-        assertEquals(List.of(FRIDAY), dates);
+        assertEquals(List.of(FRIDAY, SATURDAY), dates);
     }
 
     @Test
-    @SuppressWarnings("unchecked")
-    void creatingAPeriodSavesNewHolidaysAndFillsTheGrid() {
-        when(holidays.findByDateBetween(MONDAY, MONDAY)).thenReturn(List.of());
+    void creatingAPeriodSavesItsHolidaysAndFillsTheGrid() {
+        service.createFor(period, List.of(MONDAY));
 
-        service.createFor(period, List.of(MONDAY, MONDAY));
-
-        ArgumentCaptor<List<HolidayEntity>> saved = ArgumentCaptor.forClass(List.class);
-        verify(holidays).saveAll(saved.capture());
-        assertEquals(1, saved.getValue().size());
-        assertEquals(MONDAY, saved.getValue().getFirst().getDate());
-        assertEquals(HolidaySource.MANUAL, saved.getValue().getFirst().getSource());
+        verify(holidayService).saveManual(List.of(MONDAY));
         verify(grid).createGrid(FRIDAY, TUESDAY);
     }
 
     @Test
-    @SuppressWarnings("unchecked")
-    void existingHolidaysAreNotSavedAgain() {
-        when(holidays.findByDateBetween(MONDAY, MONDAY))
-                .thenReturn(List.of(new HolidayEntity(MONDAY, "Poya", HolidaySource.IMPORTED)));
+    void monthWithoutImportedHolidayIsReported() {
+        var crossing = new CalendarPeriodEntity();
+        crossing.setStartingDate(LocalDate.of(2026, 12, 20));
+        crossing.setEndDate(LocalDate.of(2027, 1, 10));
+        when(holidays.findByDateBetween(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31)))
+                .thenReturn(List.of(new HolidayEntity(LocalDate.of(2026, 12, 23), "Poya", HolidaySource.IMPORTED)));
+        when(holidays.findByDateBetween(LocalDate.of(2027, 1, 1), LocalDate.of(2027, 1, 31)))
+                .thenReturn(List.of(new HolidayEntity(LocalDate.of(2027, 1, 5), "Faculty day", HolidaySource.MANUAL)));
 
-        service.createFor(period, List.of(MONDAY));
-
-        ArgumentCaptor<List<HolidayEntity>> saved = ArgumentCaptor.forClass(List.class);
-        verify(holidays).saveAll(saved.capture());
-        assertTrue(saved.getValue().isEmpty());
+        assertEquals(List.of(java.time.YearMonth.of(2027, 1)), service.monthsWithoutImportedHolidays(crossing));
     }
 
     @Test
-    void periodWithOnlyWeekendDaysIsRejected() {
+    void periodWithOnlyASundayIsRejected() {
         var weekend = new CalendarPeriodEntity();
-        weekend.setStartingDate(LocalDate.of(2026, 12, 5));
+        weekend.setStartingDate(LocalDate.of(2026, 12, 6));
         weekend.setEndDate(LocalDate.of(2026, 12, 6));
 
         assertThrows(BadRequestException.class, () -> service.createFor(weekend, List.of()));

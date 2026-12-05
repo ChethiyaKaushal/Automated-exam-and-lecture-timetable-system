@@ -46,6 +46,9 @@ class AdminExamTimetableIntegrationTests {
     AdminExamTimetableService service;
 
     @Autowired
+    com.university.exam_lecture_timetable.service.HolidayService holidayService;
+
+    @Autowired
     EntityManager em;
 
     @Autowired
@@ -73,6 +76,8 @@ class AdminExamTimetableIntegrationTests {
         );
 
         var ids = tx.execute(status -> fixture());
+        // The grid job is off in tests, so copy the holiday-dates setting the way it does at startup.
+        holidayService.copyConfiguredHolidays();
 
         long period = createExamPeriod(ids.get(0));
 
@@ -461,13 +466,14 @@ class AdminExamTimetableIntegrationTests {
                 )
         );
 
-        // ... and the exam view keeps only 09:00-12:00 and 13:30-18:00 on weekdays that are not holidays.
+        // ... and the exam view keeps only 09:00-12:00 and 13:30-18:00, Monday to Saturday, without holidays
+        // (24 from the form; 23 and 25 copied from the timetable.exam.holiday-dates setting).
         var slots = service.setup(periodId).slots();
         assertEquals(
-                List.of("2026-12-18", "2026-12-21", "2026-12-22", "2026-12-28"),
+                List.of("2026-12-18", "2026-12-19", "2026-12-21", "2026-12-22", "2026-12-26", "2026-12-28"),
                 slots.stream().map(slot -> slot.date()).distinct().toList()
         );
-        assertEquals(60, slots.size());
+        assertEquals(90, slots.size());
         assertTrue(slots.stream().allMatch(slot ->
                 (slot.time().compareTo("09:00") >= 0 && slot.time().compareTo("11:30") <= 0)
                         || (slot.time().compareTo("13:30") >= 0 && slot.time().compareTo("17:30") <= 0)));
