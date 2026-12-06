@@ -15,7 +15,9 @@ import com.university.exam_lecture_timetable.validation.TimetableSetupValidator;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import com.university.exam_lecture_timetable.entity.CalendarPeriodEntity;
 
@@ -114,6 +116,16 @@ public class TimetableSetupService {
     public void saveExamRequirements(SaveRequirementsRequest request) {
         var valid = validator.validateExamRequirements(request);
 
+        // Shared paper groups are numbered 1, 2, ... in the order they were sent.
+        Map<Long, Integer> sharedGroupNo = new HashMap<>();
+        if (request.sharedExamPairs() != null) {
+            for (int i = 0; i < request.sharedExamPairs().size(); i++) {
+                for (Long moduleId : request.sharedExamPairs().get(i).moduleIds()) {
+                    sharedGroupNo.put(moduleId, i + 1);
+                }
+            }
+        }
+
         for (var input : request.modules()) {
             if (!Boolean.TRUE.equals(input.hasExam())) {
                 continue;
@@ -133,6 +145,7 @@ public class TimetableSetupService {
             exam.setExamDurationMinutes(input.examDurationMinutes());
             exam.setExamGapDays(input.examGapDays());
             exam.setRequiredVenueType(input.requiredVenueType());
+            exam.setSharedGroupNo(sharedGroupNo.get(input.moduleId()));
             requirement.setExamRequirement(exam);
 
             requirements.save(requirement);
