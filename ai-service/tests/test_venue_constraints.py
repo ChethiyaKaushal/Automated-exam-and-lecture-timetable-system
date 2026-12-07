@@ -155,7 +155,8 @@ def test_small_group_gets_a_small_venue_not_a_big_one(solver):
     assert venues_of(run(solver, data), 1) == [2]
 
 
-@pytest.mark.parametrize("solver", SOLVERS)
+# CP-SAT only: for Gurobi the priority-5 hall is a reserve venue (P3), so the drawing office wins.
+@pytest.mark.parametrize("solver", ["cp-sat"])
 def test_drawing_office_is_not_given_to_a_small_group_just_for_its_priority(solver):
     data = make_input([exam(1, {10: 40})], [venue(1, 145, "DRAWING_OFFICE"), venue(2, 50, "LECTURE_HALL")])
     assert venues_of(run(solver, data), 1) == [2]
@@ -171,7 +172,8 @@ def test_group_is_kept_together_in_one_venue(solver):
     assert venues_of(run(solver, data), 1) == [1]
 
 
-@pytest.mark.parametrize("solver", SOLVERS)
+# CP-SAT only: Gurobi's R4 fills one venue instead (see test_gurobi.py).
+@pytest.mark.parametrize("solver", ["cp-sat"])
 def test_two_groups_of_one_exam_get_separate_venues(solver):
     # COM (60) and ELEC (60) fit together in V1 (140), but V2 and V3 keep them apart.
     data = make_input([exam(1, {10: 60, 11: 60})], [venue(1, 140), venue(2, 70), venue(3, 70)])
@@ -180,7 +182,8 @@ def test_two_groups_of_one_exam_get_separate_venues(solver):
     assert groups_in_venue(output, 2) != groups_in_venue(output, 3)
 
 
-@pytest.mark.parametrize("solver", SOLVERS)
+# CP-SAT only: Gurobi has no exam-mix penalty, exams may share a venue (see test_gurobi.py).
+@pytest.mark.parametrize("solver", ["cp-sat"])
 def test_two_exams_at_the_same_time_do_not_share_a_venue(solver):
     # One session only, so both exams are at 09:00. Both fit in V1, but V2 and V3 keep them apart.
     data = make_input([exam(1, {10: 60}), exam(2, {20: 60})], [venue(1, 140), venue(2, 70), venue(3, 70)])

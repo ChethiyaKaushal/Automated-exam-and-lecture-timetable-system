@@ -1,7 +1,9 @@
-"""Builds the Gurobi context: licence environment, prepared data and the model's variables.
+"""Builds the Gurobi context: licence environment, prepared data and the models' variables.
 
-The CP-SAT side prepares the data (prechecks, valid starts, covered slots, split parts); its CP variables
-are only a blueprint and are never solved here. Notation: s = start slot id, d = ctx.day_index value.
+The solve has two stages: a timetable model (GurobiModel: exam rules and total capacity per slot), then one
+small venue model per session (SessionVenueModel). The CP-SAT side prepares the data (prechecks, valid
+starts, covered slots, split parts); its CP variables are only a blueprint and are never solved here.
+Notation: s = start slot id, t = timeslot id, d = ctx.day_index value, v = venue id.
 """
 
 from dataclasses import dataclass, field
@@ -61,12 +63,44 @@ class GurobiModel:
     sessions_of: dict[int, list[int]] = field(default_factory=dict)
     # rid -> venue ids the exam may use
     allowed: dict[int, list[int]] = field(default_factory=dict)
+    # (owner, v) -> 1 if the fixed-venue exam may use v;  (v, d) -> 1 if v is kept for fixed-venue exams on d
+    reserve: dict[tuple[int, int], gp.Var] = field(default_factory=dict)
+    reserved_day: dict[tuple[int, int], gp.Var] = field(default_factory=dict)
+    # (rid, part) -> start slot chosen in stage 1
+    fixed_start: dict[tuple[int, int], int] = field(default_factory=dict)
+    # soft rule ("a", "d", "b", "e", "c") -> its penalty expression
+    soft: dict[str, gp.LinExpr] = field(default_factory=dict)
+
+
+@dataclass
+class SessionVenueModel:
+    """Stage 2: the venue model of one session, for parts whose start is already fixed."""
+
+    model: gp.Model
+    # (rid, part) of the parts in this session
+    parts: list[tuple[int, int]]
+    # (rid, part) -> venue ids the part may use in this session
+    allowed: dict[tuple[int, int], list[int]] = field(default_factory=dict)
     # (rid, part, v) -> venue used / students in the venue
     use: dict[tuple[int, int, int], gp.Var] = field(default_factory=dict)
     alloc: dict[tuple[int, int, int], gp.Var] = field(default_factory=dict)
     # (rid, part, group_id, v) -> students of the group in the venue
     group_alloc: dict[tuple[int, int, int, int], gp.Var] = field(default_factory=dict)
-    # (rid, part, v, s) -> students in venue v when the part starts at s (0 for other starts)
-    seats: dict[tuple[int, int, int, int], gp.Var] = field(default_factory=dict)
-    # soft rule ("a", "d", "b", "e", "c", later "venue") -> its penalty expression
-    soft: dict[str, gp.LinExpr] = field(default_factory=dict)
+
+
+@dataclass
+class VenueState:
+    """What earlier session models decided; stage 2 solves the sessions in time order."""
+
+    # d -> fixed venues stage 1 kept for fixed-venue exams on that day
+    reserved: dict[int, set[int]] = field(default_factory=dict)
+    # d -> fixed venues that fixed-venue exams use on that day (V-4: untyped exams avoid them)
+    used_by_owners: dict[int, set[int]] = field(default_factory=dict)
+    # group_id -> venues the group used in earlier sessions (VS-5)
+    group_history: dict[int, set[int]] = field(default_factory=dict)
+    # group_id -> parts (rid, part) of the group not yet seated (VS-5 look-ahead)
+    group_parts: dict[int, set[tuple[int, int]]] = field(default_factory=dict)
+    # (rid, group_id) -> students of the group not yet seated (a split exam seats them over two parts)
+    group_left: dict[tuple[int, int], int] = field(default_factory=dict)
+    # rid -> parts not yet seated
+    parts_left: dict[int, int] = field(default_factory=dict)
