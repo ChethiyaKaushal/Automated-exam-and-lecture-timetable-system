@@ -154,6 +154,98 @@ class AdminVenueIntegrationTests {
                 .andExpect(status().isBadRequest());
     }
 
+// ATG-114: Additional venue validation tests
+    @Test
+    void blankVenueNameIsRejected() throws Exception {
+
+        mvc.perform(
+                post(API)
+                        .with(user("admin").roles("ADMIN"))
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content(venueBody("   ", 100))
+        )
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void negativeLectureCapacityIsRejected() throws Exception {
+
+        mvc.perform(
+                post(API)
+                        .with(user("admin").roles("ADMIN"))
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content(venueBody("Invalid Capacity Hall", -1))
+        )
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void negativeExamCapacityIsRejected() throws Exception {
+
+        String body = venueBody("Invalid Exam Hall", 100)
+                .replace("\"examCapacity\": 50",
+                        "\"examCapacity\": -1");
+
+        mvc.perform(
+                post(API)
+                        .with(user("admin").roles("ADMIN"))
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content(body)
+        )
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void negativePriorityIsRejected() throws Exception {
+
+        String body = venueBody("Invalid Priority Hall", 100)
+                .replace("\"priority\": 1",
+                        "\"priority\": -1");
+
+        mvc.perform(
+                post(API)
+                        .with(user("admin").roles("ADMIN"))
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content(body)
+        )
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void invalidVenueTypeIsRejected() throws Exception {
+
+        String body = venueBody("Invalid Type Hall", 100)
+                .replace("LECTURE_HALL", "INVALID_TYPE");
+
+        mvc.perform(
+                post(API)
+                        .with(user("admin").roles("ADMIN"))
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content(body)
+        )
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void oversizedVenueNameIsRejected() throws Exception {
+
+        String name = "A".repeat(256);
+
+        mvc.perform(
+                post(API)
+                        .with(user("admin").roles("ADMIN"))
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content(venueBody(name, 100))
+        )
+                .andExpect(status().isBadRequest());
+    }
+
     // Test 3: Admin authorization
     @Test
     void studentCannotCreateVenue() throws Exception {
@@ -267,8 +359,111 @@ class AdminVenueIntegrationTests {
         )
                 .andExpect(status().isNoContent());
     }
-// Test 5: Venue without bookings
 
+// ATG-114: Additional availability integration tests
+// TC-VA-01
+    @Test
+    void blockingUnknownTimeslotReturnsNotFound()
+            throws Exception {
+
+        long venueId = createVenue("Unknown Slot Test Hall");
+
+        mvc.perform(
+                put(API + "/" + venueId
+                        + "/blocks/" + Long.MAX_VALUE)
+                        .with(user("admin").roles("ADMIN"))
+                        .with(csrf())
+        )
+                .andExpect(status().isNotFound());
+
+        mvc.perform(
+                delete(API + "/" + venueId)
+                        .with(user("admin").roles("ADMIN"))
+                        .with(csrf())
+        )
+                .andExpect(status().isNoContent());
+    }
+
+// TC-VA-02
+    @Test
+    void blocksForUnknownVenueReturnsNotFound()
+            throws Exception {
+
+        mvc.perform(
+                get(API + "/" + Long.MAX_VALUE + "/blocks")
+                        .with(user("admin").roles("ADMIN"))
+        )
+                .andExpect(status().isNotFound());
+    }
+
+// TC-VA-03
+    @Test
+    void studentCannotBlockTimeslot()
+            throws Exception {
+
+        long venueId = createVenue("Restricted Block Hall");
+
+        mvc.perform(
+                put(API + "/" + venueId + "/blocks/1")
+                        .with(user("student").roles("STUDENT"))
+                        .with(csrf())
+        )
+                .andExpect(status().isForbidden());
+
+        mvc.perform(
+                delete(API + "/" + venueId)
+                        .with(user("admin").roles("ADMIN"))
+                        .with(csrf())
+        )
+                .andExpect(status().isNoContent());
+    }
+
+// TC-VA-04
+    @Test
+    void studentCannotUnblockTimeslot()
+            throws Exception {
+
+        long venueId = createVenue("Restricted Unblock Hall");
+
+        mvc.perform(
+                delete(API + "/" + venueId + "/blocks/1")
+                        .with(user("student").roles("STUDENT"))
+                        .with(csrf())
+        )
+                .andExpect(status().isForbidden());
+
+        mvc.perform(
+                delete(API + "/" + venueId)
+                        .with(user("admin").roles("ADMIN"))
+                        .with(csrf())
+        )
+                .andExpect(status().isNoContent());
+    }
+
+// TC-VA-05
+    @Test
+    void newVenueHasNoBlockedTimeslots()
+            throws Exception {
+
+        long venueId = createVenue("Empty Blocks Test Hall");
+
+        mvc.perform(
+                get(API + "/" + venueId + "/blocks")
+                        .with(user("admin").roles("ADMIN"))
+        )
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray())
+                .andExpect(jsonPath("$").isEmpty());
+
+        mvc.perform(
+                delete(API + "/" + venueId)
+                        .with(user("admin").roles("ADMIN"))
+                        .with(csrf())
+        )
+                .andExpect(status().isNoContent());
+    }
+
+// Test 5: Venue without bookings
     @Test
     void venueWithoutBookingsReturnsEmptyList() throws Exception {
 
