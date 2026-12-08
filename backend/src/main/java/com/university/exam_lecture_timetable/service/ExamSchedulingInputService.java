@@ -319,7 +319,9 @@ public class ExamSchedulingInputService {
      *   <li>Venues with isAvailableForExams = false are left out completely.</li>
      *   <li>unavailableTimeslotIds = slots marked unavailable + slots already booked by other saved events.</li>
      *   <li>conflictPairs come from student_module_enrollment (see ExamConflictService).</li>
-     *   <li>sharedExamGroups: sent empty for now (shared exam pairs are not stored yet).</li>
+     *   <li>sharedExamGroups: active exams with the same sharedGroupNo (shared papers); groups with fewer
+     *       than two active exams are left out. Student conflicts inside a group are dropped, because
+     *       the exams of a group must start together.</li>
      *   <li>fixedAssignments: every exam with a requiredVenueType gets all venues of that type.</li>
      * </ul>
      */
@@ -349,14 +351,37 @@ public class ExamSchedulingInputService {
         Set<Long> semesterIds = period.getSemesters().stream()
                 .map(SemesterEntity::getSemesterId)
                 .collect(Collectors.toSet());
+        List<SolverInput.SharedExamGroup> sharedGroups = sharedGroups(requirements);
+        Map<Long, Integer> groupOf = new HashMap<>();
+        for (int i = 0; i < sharedGroups.size(); i++) {
+            for (Long id : sharedGroups.get(i).requirementIds()) {
+                groupOf.put(id, i);
+            }
+        }
+        // A conflict pair inside a shared paper group contradicts "start together", so it is dropped.
         List<SolverInput.ConflictPair> conflictPairs =
-                conflictService.findConflictPairs(requirementIdsByModule, semesterIds);
-
-        // Shared exams are not stored yet, so none are sent for now.
-        List<SolverInput.SharedExamGroup> sharedGroups = List.of();
+                conflictService.findConflictPairs(requirementIdsByModule, semesterIds).stream()
+                        .filter(pair -> groupOf.get(pair.firstRequirementId()) == null
+                                || !groupOf.get(pair.firstRequirementId()).equals(groupOf.get(pair.secondRequirementId())))
+                        .toList();
 
         return new SolverInput(periodId, List.copyOf(exams), slots, venues,
                 conflictPairs, sharedGroups, buildFixedAssignments(exams, venues));
+    }
+
+    // Shared paper groups of the active exams, in group-number order, each with at least two exams.
+    static List<SolverInput.SharedExamGroup> sharedGroups(List<ExamRequirementEntity> requirements) {
+        Map<Integer, List<Long>> byGroup = new TreeMap<>();
+        for (ExamRequirementEntity requirement : requirements) {
+            if (requirement.getSharedGroupNo() != null) {
+                byGroup.computeIfAbsent(requirement.getSharedGroupNo(), ignored -> new ArrayList<>())
+                        .add(requirement.getRequirementId());
+            }
+        }
+        return byGroup.values().stream()
+                .filter(ids -> ids.size() >= 2)
+                .map(ids -> new SolverInput.SharedExamGroup(ids.stream().sorted().toList()))
+                .toList();
     }
 
     private List<SolverInput.Venue> loadSolverVenues(

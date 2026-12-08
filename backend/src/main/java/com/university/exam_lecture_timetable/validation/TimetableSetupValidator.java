@@ -142,7 +142,59 @@ public class TimetableSetupValidator {
             ensureExamRequirementAbsent(periodId, moduleId);
         }
 
+        validateSharedPapers(request, eligible, periodBySemester);
+
         return new ValidatedRequirements(eligible, periodBySemester);
+    }
+
+    /**
+     * Shared papers: each group has at least two different modules, every module has an exam in this
+     * request, a module is in one group only, and all modules of a group use the same required venue
+     * type and the same exam period.
+     */
+    private void validateSharedPapers(SaveRequirementsRequest request, Map<Long, ModuleEntity> eligible,
+                                      Map<Long, Long> periodBySemester) {
+        if (request.sharedExamPairs() == null || request.sharedExamPairs().isEmpty()) {
+            return;
+        }
+        Map<Long, SaveRequirementsRequest.ModuleRequirement> withExam = new HashMap<>();
+        for (var input : request.modules()) {
+            if (Boolean.TRUE.equals(input.hasExam())) {
+                withExam.put(input.moduleId(), input);
+            }
+        }
+        Set<Long> grouped = new HashSet<>();
+        int number = 0;
+        for (var group : request.sharedExamPairs()) {
+            number++;
+            List<Long> moduleIds = group == null ? null : group.moduleIds();
+            if (moduleIds == null || moduleIds.size() < 2 || moduleIds.stream().anyMatch(Objects::isNull)
+                    || new HashSet<>(moduleIds).size() != moduleIds.size()) {
+                throw new BadRequestException("Shared paper group " + number + " needs at least two different modules.");
+            }
+            Set<Object> venueTypes = new HashSet<>();
+            Set<Long> groupPeriods = new HashSet<>();
+            for (Long moduleId : moduleIds) {
+                var input = withExam.get(moduleId);
+                if (input == null) {
+                    throw new BadRequestException("Shared paper group " + number
+                            + ": module " + moduleId + " must be selected as having an exam.");
+                }
+                if (!grouped.add(moduleId)) {
+                    throw new BadRequestException("Module " + moduleId + " is in more than one shared paper group.");
+                }
+                venueTypes.add(Objects.requireNonNullElse(input.requiredVenueType(), "ANY"));
+                groupPeriods.add(periodBySemester.get(eligible.get(moduleId).getSemester().getSemesterId()));
+            }
+            if (venueTypes.size() > 1) {
+                throw new BadRequestException("Shared paper group " + number
+                        + ": all modules must use the same required venue type.");
+            }
+            if (groupPeriods.size() > 1) {
+                throw new BadRequestException("Shared paper group " + number
+                        + ": all modules must belong to the same exam period.");
+            }
+        }
     }
 
     // ---- reusable rules ----

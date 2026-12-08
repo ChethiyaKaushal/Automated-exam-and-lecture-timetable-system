@@ -35,4 +35,9 @@ public class ExamRequirementEntity {
     @Column(name = "required_venue_type")
     private VenueType requiredVenueType;
 
+    // Shared paper: exams of the same period with the same number sit one paper and start together.
+    // null = not a shared paper.
+    @Column(name = "shared_group_no")
+    private Integer sharedGroupNo;
+
 }

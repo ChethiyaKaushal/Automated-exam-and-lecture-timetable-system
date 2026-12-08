@@ -168,6 +168,36 @@ class ExamSchedulingInputServiceSolverTests {
     }
 
     @Test
+    void sharedPapersBecomeGroupsAndTheirInnerConflictsAreDropped() {
+        var active = exams.findActiveByPeriodAndType(1L, RequirementType.EXAM);
+        active.get(0).setSharedGroupNo(1);   // 101
+        active.get(1).setSharedGroupNo(1);   // 102
+        when(conflicts.findConflictPairs(any(), any())).thenReturn(List.of(
+                new ConflictPair(101L, 102L, ConflictType.NO_TIME_OVERLAP, true, true),
+                new ConflictPair(101L, 103L, ConflictType.DIFFERENT_DAY, true, true)));
+
+        SolverInput input = service.loadSolverInput(1L);
+
+        assertEquals(List.of(new SolverInput.SharedExamGroup(List.of(101L, 102L))), input.sharedExamGroups());
+        assertEquals(List.of(103L), input.conflictPairs().stream().map(ConflictPair::secondRequirementId).toList(),
+                "the 101-102 pair is inside the shared paper and must be dropped");
+    }
+
+    @Test
+    void sharedPaperWithOnlyOneActiveExamIsNotSent() {
+        var only = exam(201, module(21, "CE1101", "C-23", new SemesterEntity()), 120, null, null);
+        only.setSharedGroupNo(3);
+        var other = exam(202, module(22, "CE1102", "C-23", new SemesterEntity()), 120, null, null);
+
+        assertEquals(List.of(), ExamSchedulingInputService.sharedGroups(List.of(only, other)));
+    }
+
+    @Test
+    void noSharedPapersMeansNoGroups() {
+        assertEquals(List.of(), service.loadSolverInput(1L).sharedExamGroups());
+    }
+
+    @Test
     void conflictPairsAreBuiltFromModulesOfThePeriod() {
         SolverInput input = service.loadSolverInput(1L);
         verify(conflicts).findConflictPairs(Map.of(11L, List.of(101L), 12L, List.of(102L), 13L, List.of(103L)), Set.of(1L));

@@ -111,6 +111,54 @@ class TimetableSetupValidatorTests {
         );
     }
 
+    // ---- shared papers ----
+
+    private SaveRequirementsRequest sharedRequest(List<List<Long>> groups, Boolean thirdHasExam, VenueType thirdType) {
+        SemesterEntity semester = semester(1L);
+        CalendarPeriodEntity period = period(10L, semester);
+        period.setPeriodType("EXAM");
+        when(periods.findAllById(List.of(10L))).thenReturn(List.of(period));
+        when(modules.findByScope(any())).thenReturn(List.of(
+                module(20L, semester), module(21L, semester), module(22L, semester)));
+        return new SaveRequirementsRequest(
+                List.of(10L),
+                List.of(
+                        new ModuleRequirement(20L, true, 180, null, null),
+                        new ModuleRequirement(21L, true, 120, null, null),
+                        new ModuleRequirement(22L, thirdHasExam, 120, null, thirdType)),
+                groups.stream().map(SaveRequirementsRequest.SharedExamPairRequest::new).toList());
+    }
+
+    @Test
+    void acceptsASharedPaperWithDifferentDurations() {
+        var request = sharedRequest(List.of(List.of(20L, 21L)), true, null);
+        assertDoesNotThrow(() -> validator.validateExamRequirements(request));
+    }
+
+    @Test
+    void rejectsASharedPaperWithOneModule() {
+        var request = sharedRequest(List.of(List.of(20L)), true, null);
+        assertThrows(BadRequestException.class, () -> validator.validateExamRequirements(request));
+    }
+
+    @Test
+    void rejectsAModuleInTwoSharedPapers() {
+        var request = sharedRequest(List.of(List.of(20L, 21L), List.of(21L, 22L)), true, null);
+        assertThrows(BadRequestException.class, () -> validator.validateExamRequirements(request));
+    }
+
+    @Test
+    void rejectsASharedPaperModuleWithoutAnExam() {
+        var request = sharedRequest(List.of(List.of(20L, 22L)), false, null);
+        assertThrows(BadRequestException.class, () -> validator.validateExamRequirements(request));
+    }
+
+    @Test
+    void rejectsASharedPaperWithDifferentVenueTypes() {
+        var request = sharedRequest(List.of(List.of(21L, 22L)), true, VenueType.COMPUTER_CENTER);
+        assertThrows(BadRequestException.class, () -> validator.validateExamRequirements(request));
+    }
+
     private SaveRequirementsRequest request(List<Long> periodIds) {
         return new SaveRequirementsRequest(
                 periodIds,
