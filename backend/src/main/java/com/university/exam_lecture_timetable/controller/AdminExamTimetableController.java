@@ -18,14 +18,23 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.*;
 
+import com.university.exam_lecture_timetable.dto.solver.SolverOutput;
+import com.university.exam_lecture_timetable.service.SolverTimetablePersistenceService;
+import com.university.exam_lecture_timetable.service.SolverTimetablePersistenceService.SaveResult;
+
 @RestController
 @RequestMapping("/api/admin/exam-timetables")
 public class AdminExamTimetableController {
 
-    private final AdminExamTimetableService timetables;
 
-    public AdminExamTimetableController(AdminExamTimetableService timetables) {
+    private final AdminExamTimetableService timetables;
+    private final SolverTimetablePersistenceService solverTimetables;
+
+    public AdminExamTimetableController(
+            AdminExamTimetableService timetables, SolverTimetablePersistenceService solverTimetables
+    ) {
         this.timetables = timetables;
+        this.solverTimetables = solverTimetables;
     }
 
     @GetMapping("/csrf")
@@ -83,5 +92,18 @@ public class AdminExamTimetableController {
             throw new ExamTimetableReviewException("Send the proposed exam start times.");
         }
         return request.assignments();
+    }
+
+    /**
+     * Saves a solver result (SolverOutput from the AI service) as a new DRAFT timetable.
+     * 201 with the new timetable id, or 422 with the problems when nothing was saved
+     * (solver status without a timetable, or an output that does not match the database).
+     */
+    @PostMapping("/{periodId}/solver-drafts")
+    public ResponseEntity<SaveResult> saveSolverDraft(
+            @PathVariable long periodId, @RequestBody SolverOutput output, Principal principal
+    ) {
+        var result = solverTimetables.save(periodId, output, principal.getName());
+        return ResponseEntity.status(result.saved() ? 201 : 422).body(result);
     }
 }

@@ -32,7 +32,7 @@ class GeminiAdminPreviewTests {
     @BeforeEach
     void setup() {
         var admin = new AdminExamTimetableService(null, null, null, null, null, null, null, java, gemini, review);
-        mvc = MockMvcBuilders.standaloneSetup(new AdminExamTimetableController(admin),
+        mvc = MockMvcBuilders.standaloneSetup(new AdminExamTimetableController(admin, mock(SolverTimetablePersistenceService.class)),
                         new TimeTableSetupController(mock(TimetableSetupService.class)))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
     }
