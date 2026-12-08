@@ -83,6 +83,11 @@ export default function GeneratePage() {
   const [modules, setModules] =
     useState<Row[]>([]);
 
+  // Shared paper groups (module ids). Sent with the requirements;
+  // the backend does not store them yet.
+  const [sharedGroups, setSharedGroups] =
+    useState<number[][]>([]);
+
   const [stage, setStage] =
     useState<"setup" | "review">("setup");
 
@@ -274,6 +279,8 @@ export default function GeneratePage() {
         }))
       );
 
+      setSharedGroups([]);
+
       setStage("review");
 
     } catch (error) {
@@ -339,9 +346,32 @@ export default function GeneratePage() {
           `${module.moduleCode}: enter a valid non-negative whole number for exam gap days.`
       );
 
+    // Validate shared paper groups
+
+    const sharedErrors = sharedGroups
+      .filter(group => {
+        const members = modules.filter(module =>
+          group.includes(module.moduleId)
+        );
+
+        return (
+          members.length < 2 ||
+          members.some(module => !module.hasExam) ||
+          new Set(
+            members.map(
+              module => module.requiredVenueType ?? null
+            )
+          ).size > 1
+        );
+      })
+      .map(group =>
+        `Shared paper group ${sharedGroups.indexOf(group) + 1}: all modules need an exam and the same required venue type.`
+      );
+
     const validationErrors = [
       ...durationErrors,
       ...gapErrors,
+      ...sharedErrors,
     ];
 
     if (validationErrors.length > 0) {
@@ -417,6 +447,10 @@ export default function GeneratePage() {
                   ? module.requiredVenueType ?? null
                   : null,
             })),
+
+            sharedExamPairs: sharedGroups.map(group => ({
+              moduleIds: group,
+            })),
           });
 
         } catch (error) {
@@ -436,6 +470,7 @@ export default function GeneratePage() {
           // Do not assume those fields were saved.
 
           const hasCustomRequirements =
+            sharedGroups.length > 0 ||
             selectedExams.some(
               module =>
                 module.examGapDays != null ||
@@ -537,7 +572,14 @@ export default function GeneratePage() {
   ).length;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-8">
+    <div
+      className={`mx-auto space-y-6 py-8 ${
+        // The module table needs the full width; the setup form stays narrow.
+        stage === "review"
+          ? "max-w-[1700px] px-3 sm:px-4"
+          : "max-w-6xl px-4 sm:px-8"
+      }`}
+    >
 
       {/* Page heading */}
 
@@ -1017,7 +1059,7 @@ export default function GeneratePage() {
       {/* Exam requirements review */}
 
       {stage === "review" && (
-        <section className="space-y-5 rounded-2xl border border-[#ebdcb9] bg-white p-5 sm:p-8">
+        <section className="space-y-5 rounded-2xl border border-[#ebdcb9] bg-white p-3 sm:p-5">
 
           <div className="flex flex-wrap justify-between gap-4">
 
@@ -1089,15 +1131,34 @@ export default function GeneratePage() {
             )}
             modules={modules}
             disabled={busy || requirementsSaved}
-            onSelectAll={selected =>
+            onSelectAll={selected => {
               setModules(rows =>
                 rows.map(row => ({
                   ...row,
                   hasExam: selected,
                 }))
-              )
-            }
-            onChange={(moduleId, patch) =>
+              );
+
+              // A module without an exam cannot share a paper.
+              if (!selected) {
+                setSharedGroups([]);
+              }
+            }}
+            sharedGroups={sharedGroups}
+            onSharedGroupsChange={setSharedGroups}
+            onChange={(moduleId, patch) => {
+              // A module without an exam leaves its shared paper group;
+              // a group left with fewer than two modules is removed.
+              if (patch.hasExam === false) {
+                setSharedGroups(groups =>
+                  groups
+                    .map(group =>
+                      group.filter(id => id !== moduleId)
+                    )
+                    .filter(group => group.length >= 2)
+                );
+              }
+
               setModules(rows =>
                 rows.map(row =>
                   row.moduleId === moduleId
@@ -1107,8 +1168,8 @@ export default function GeneratePage() {
                       }
                     : row
                 )
-              )
-            }
+              );
+            }}
           />
 
           {!modules.length && (
