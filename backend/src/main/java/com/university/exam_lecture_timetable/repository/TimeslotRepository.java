@@ -9,6 +9,5 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface TimeslotRepository extends JpaRepository<TimeslotEntity, Long> {
 
-    /** All grid slots with a date in [from, to], in time order. */
     List<TimeslotEntity> findByDateBetweenOrderByDateAscStartTimeAsc(LocalDate from, LocalDate to);
 }

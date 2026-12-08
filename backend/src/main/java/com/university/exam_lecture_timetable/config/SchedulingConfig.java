@@ -4,10 +4,10 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
- * Turns on @Scheduled jobs: the daily time slot grid job (TimeslotGridJob) and the token
- * blacklist cleanup (TokenBlacklistService.purgeExpiredTokens, which only removes expired
- * tokens from memory and never ran before this was added).
+ * Enables scheduled jobs for generating daily timeslots
+ * and removing expired tokens from the blacklist.
  */
+
 @Configuration
 @EnableScheduling
 public class SchedulingConfig {

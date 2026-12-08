@@ -21,9 +21,8 @@ public interface EventAllocationRepository extends JpaRepository<EventAllocation
     boolean existsByEvent_EventIdAndVenue_VenueId(Long eventId, Long venueId);
 
     /**
-     * Venue/timeslot pairs with a slot date in [from, to] that are already booked by saved events,
-     * ignoring ARCHIVED timetables and the requirements that are being scheduled now
-     * (those will be replaced by the new solver result).
+     * Gets already booked venues and timeslots within the given date range.
+     * Ignores archived timetables and current scheduling requirements.
      */
     @Query("""
             select distinct a.venue.venueId as venueId, s.timeslot.timeslotId as timeslotId

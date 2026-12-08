@@ -24,18 +24,17 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * The university-wide holiday table.
- * <ul>
- *   <li>MANUAL: special holidays from the exam period form and the old timetable.exam.holiday-dates setting.</li>
- *   <li>IMPORTED: Sri Lanka public holidays and Poya days from Google's public holiday calendar (ICS feed),
- *       loaded every day by TimeslotGridJob for today .. today + 6 months.</li>
- * </ul>
- * Rows that already exist are never changed, so an admin's entry always wins.
+ * Stores university-wide holidays.
+ * MANUAL: Holidays added by admins.
+ * IMPORTED: Sri Lankan public holidays and Poya days.
+ * Existing records are not changed, so admin entries are preserved.
  */
 @Service
 public class HolidayService {
 
-    /** Google's public "Holidays in Sri Lanka" calendar. No API key; a plain file download. */
+    /**
+     * Downloads Sri Lankan public holidays from Google's calendar.
+     */
     static final String SRI_LANKA_HOLIDAYS_ICS =
             "https://calendar.google.com/calendar/ical/en.lk%23holiday%40group.v.calendar.google.com/public/basic.ics";
 
@@ -53,7 +52,10 @@ public class HolidayService {
                 .map(String::trim).filter(value -> !value.isEmpty()).map(LocalDate::parse).toList();
     }
 
-    /** Saves the given dates as MANUAL holidays; dates already in the table are skipped. Returns how many were added. */
+    /**
+     * Saves the given dates as manual holidays.
+     * Skips existing dates and returns the number added.
+     */
     @Transactional
     public int saveManual(Collection<LocalDate> dates) {
         if (dates == null || dates.isEmpty()) {
@@ -65,8 +67,7 @@ public class HolidayService {
     }
 
     /**
-     * Copies the dates of the timetable.exam.holiday-dates setting into the table (MANUAL), so the
-     * setting is no longer needed once this has run. Returns how many were added.
+     * Saves configured holiday dates as manual holidays.
      */
     @Transactional
     public int copyConfiguredHolidays() {
@@ -74,15 +75,16 @@ public class HolidayService {
     }
 
     /**
-     * Downloads the Sri Lanka holiday calendar and saves its public holidays in [from, to] as IMPORTED.
-     * Returns how many were added. Throws IOException when the calendar cannot be downloaded.
+     * Downloads Sri Lankan public holidays and saves them as imported holidays.
      */
     @Transactional
     public int importPublicHolidays(LocalDate from, LocalDate to) throws IOException {
         return importFromIcs(download(), from, to);
     }
 
-    /** Saves the public holidays of an ICS calendar text in [from, to] as IMPORTED. Returns how many were added. */
+    /**
+     * Saves public holidays from the ICS calendar within the given date range.
+     */
     @Transactional
     public int importFromIcs(String ics, LocalDate from, LocalDate to) {
         Map<LocalDate, String> named = new LinkedHashMap<>();
@@ -123,8 +125,8 @@ public class HolidayService {
     record ParsedHoliday(LocalDate date, String name) {}
 
     /**
-     * Reads the all-day events of an ICS calendar and keeps the ones whose DESCRIPTION starts with
-     * "Public holiday" (Google marks the others "Observance"). Tentative dates are kept.
+     * Reads public holidays from the ICS calendar.
+     * Ignores observances but keeps tentative holidays.
      */
     static List<ParsedHoliday> parsePublicHolidays(String ics) {
         // Long ICS lines are folded: a line starting with a space or tab continues the previous one.

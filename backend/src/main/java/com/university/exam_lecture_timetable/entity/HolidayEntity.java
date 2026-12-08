@@ -7,7 +7,6 @@ import lombok.Setter;
 
 import java.time.LocalDate;
 
-/** One university-wide holiday (Poya day, official holiday or special closure). No timetable uses this date. */
 @Entity
 @Getter
 @Setter
