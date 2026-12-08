@@ -57,6 +57,10 @@ class ExplainFacts:
 Explainer = Callable[[ExplainFacts], str]
 
 
+class IncompleteReplyError(Exception):
+    """Gemini stopped before finishing (for example the output limit was reached); never show half a sentence."""
+
+
 def gemini_explainer(settings: Settings) -> Explainer | None:
     """The Gemini explainer, or None when GEMINI_API_KEY is not set."""
     if not settings.gemini_configured:
@@ -70,11 +74,15 @@ def _cached_explainer(api_key: str, model: str) -> Explainer:
     from langchain_google_genai import ChatGoogleGenerativeAI
 
     llm = ChatGoogleGenerativeAI(
-        model=model, google_api_key=api_key, temperature=0.2, timeout=30, max_retries=1, max_output_tokens=400,
+        # Thinking models count their thinking against this limit, so it is well above the reply length.
+        model=model, google_api_key=api_key, temperature=0.2, timeout=30, max_retries=1, max_output_tokens=2048,
     )
 
     def explain(facts: ExplainFacts) -> str:
         reply = llm.invoke([SystemMessage(SYSTEM_PROMPT), HumanMessage(facts.to_prompt())])
+        finish = str(reply.response_metadata.get("finish_reason", "STOP")).upper()
+        if not finish.endswith("STOP"):
+            raise IncompleteReplyError(finish)
         return reply.text.strip()
 
     return explain

@@ -142,6 +142,28 @@ def test_gemini_client_sends_the_rules_and_the_facts(monkeypatch):
     assert "Solver status: INFEASIBLE" in human.content
     assert "- Not enough days. Add exam days to the period." in human.content
 
+def test_cut_off_gemini_reply_is_never_shown(monkeypatch):
+    class CutOffGemini:
+        def __init__(self, **kwargs):
+            pass
+
+        def invoke(self, messages):
+            return AIMessage(content="A complete timetable was successfully found, scheduling all 1",
+                             response_metadata={"finish_reason": "MAX_TOKENS"})
+
+    import langchain_google_genai
+    monkeypatch.setattr(langchain_google_genai, "ChatGoogleGenerativeAI", CutOffGemini)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    explainer_module._cached_explainer.cache_clear()
+    try:
+        result = run_workflow(PROBLEM, fixed(SolverOutput.model_validate(copy.deepcopy(SMALL_OUTPUT))), 60,
+                              gemini_explainer(load_settings()))
+    finally:
+        explainer_module._cached_explainer.cache_clear()
+
+    assert result.explanation == "All 5 exams were scheduled over 2 days without clashes."
+    assert result.steps[-1] == "explain: fixed text (Gemini failed: IncompleteReplyError)."
+
 
 # ---------- API ----------
 
