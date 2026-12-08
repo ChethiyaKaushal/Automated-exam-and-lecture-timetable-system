@@ -9,16 +9,19 @@ import com.university.exam_lecture_timetable.repository.StudentGroupRepository.M
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
 public class ExamSchedulingInputService {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ExamSchedulingInputService.class);
+
     private final CalendarPeriodRepository periodRepository;
     private final ExamRequirementRepository examRepository;
     private final StudentGroupRepository groupRepository;
-    private final TimeslotRepository timeslotRepository;
+    private final ExamTimeslotService examTimeslots;
     private final VenueRepository venueRepository;
     private final VenueAvailabilityRepository availabilityRepository;
     private final EventAllocationRepository allocationRepository;
@@ -29,7 +32,7 @@ public class ExamSchedulingInputService {
             CalendarPeriodRepository periodRepository,
             ExamRequirementRepository examRepository,
             StudentGroupRepository groupRepository,
-            TimeslotRepository timeslotRepository,
+            ExamTimeslotService examTimeslots,
             VenueRepository venueRepository,
             VenueAvailabilityRepository availabilityRepository,
             EventAllocationRepository allocationRepository,
@@ -38,7 +41,7 @@ public class ExamSchedulingInputService {
         this.periodRepository = periodRepository;
         this.examRepository = examRepository;
         this.groupRepository = groupRepository;
-        this.timeslotRepository = timeslotRepository;
+        this.examTimeslots = examTimeslots;
         this.venueRepository = venueRepository;
         this.availabilityRepository = availabilityRepository;
         this.allocationRepository = allocationRepository;
@@ -180,20 +183,27 @@ public class ExamSchedulingInputService {
 
     private List<ExamSchedulingInput.Slot> loadSlots(CalendarPeriodEntity period) {
         Long periodId = period.getPeriodId();
-        var slots = timeslotRepository.findByPeriod_PeriodIdOrderByDateAscTimeslotAsc(periodId);
+        // Only the exam sessions of the shared grid (see ExamTimeslotService), already in time order.
+        var slots = examTimeslots.examSlots(period);
         if (slots.isEmpty()) {
-            throw new ExamTimetableReviewException("No timeslots are defined for period " + periodId + ".");
+            throw new ExamTimetableReviewException("No exam timeslots exist for period " + periodId
+                    + ". Check the period dates, holidays and the time slot grid.");
         }
-
         for (TimeslotEntity slot : slots) {
             if (slot.getDate() == null || slot.getStartTime() == null || slot.getEndTime() == null
                     || !slot.getEndTime().isAfter(slot.getStartTime())) {
                 throw new ExamTimetableReviewException("Timeslot " + slot.getTimeslotId() + " has invalid date or times.");
             }
-            if ((period.getStartingDate() != null && slot.getDate().isBefore(period.getStartingDate()))
-                    || (period.getEndDate() != null && slot.getDate().isAfter(period.getEndDate()))) {
-                throw new ExamTimetableReviewException("Timeslot " + slot.getTimeslotId() + " is outside period " + periodId + ".");
-            }
+        }
+        var notLoaded = examTimeslots.monthsWithoutImportedHolidays(period);
+        if (!notLoaded.isEmpty()) {
+            log.warn("Exam period {}: no public holidays are loaded for {}. Exams may be placed on a Poya day "
+                    + "or public holiday; check the holiday table before generating.", periodId, notLoaded);
+        }
+        List<LocalDate> missing = missingExamDays(period, slots);
+        if (!missing.isEmpty()) {
+            throw new ExamTimetableReviewException("These exam days have no time slots: " + missing
+                    + ". Create the time slot grid for these dates first.");
         }
         return slots.stream()
                 .sorted(Comparator.comparing(TimeslotEntity::getDate)
@@ -205,9 +215,34 @@ public class ExamSchedulingInputService {
                 .toList();
     }
 
-    private List<ExamSchedulingInput.Venue> loadVenues(Long periodId, int slotCount) {
+    // Exam days (Monday-Saturday) in the period that have no exam slot (a gap in the grid),
+    // ignoring days that have no slots because they are holidays (examSlots already dropped them).
+    private List<LocalDate> missingExamDays(CalendarPeriodEntity period, List<TimeslotEntity> slots) {
+        Set<LocalDate> withSlots = slots.stream().map(TimeslotEntity::getDate).collect(Collectors.toSet());
+        Set<LocalDate> holidays = examTimeslots.holidayDates(period);
+        List<LocalDate> missing = new ArrayList<>();
+        for (LocalDate date = period.getStartingDate(); !date.isAfter(period.getEndDate()); date = date.plusDays(1)) {
+            if (ExamTimeslotService.isExamDay(date) && !holidays.contains(date) && !withSlots.contains(date)) {
+                missing.add(date);
+            }
+        }
+        return missing;
+    }
+
+    // Venue blocks in the period's dates, only for the exam slots the solver gets.
+    private List<VenueAvailabilityEntity> blockedRows(CalendarPeriodEntity period, Set<Long> slotIds) {
+        return availabilityRepository
+                .findByTimeslot_DateBetweenAndIsAvailableFalse(period.getStartingDate(), period.getEndDate())
+                .stream()
+                .filter(row -> slotIds.contains(row.getId().getTimeslotId()))
+                .toList();
+    }
+
+    private List<ExamSchedulingInput.Venue> loadVenues(CalendarPeriodEntity period, Set<Long> slotIds) {
+        Long periodId = period.getPeriodId();
+        int slotCount = slotIds.size();
         Map<Long, List<Long>> blockedSlots = new HashMap<>();
-        for (VenueAvailabilityEntity row : availabilityRepository.findByTimeslot_Period_PeriodIdAndIsAvailableFalse(periodId)) {
+        for (VenueAvailabilityEntity row : blockedRows(period, slotIds)) {
             blockedSlots.computeIfAbsent(row.getId().getVenueId(), ignored -> new ArrayList<>())
                     .add(row.getId().getTimeslotId());
         }
@@ -268,7 +303,8 @@ public class ExamSchedulingInputService {
 
         List<ExamWithStudents> exams = loadExams(requirements, allowIncompleteMembership);
         List<ExamSchedulingInput.Slot> slots = loadSlots(period);
-        List<ExamSchedulingInput.Venue> venues = loadVenues(periodId, slots.size());
+        List<ExamSchedulingInput.Venue> venues = loadVenues(period, slots.stream()
+                .map(ExamSchedulingInput.Slot::timeslotId).collect(Collectors.toSet()));
         var input = new ExamSchedulingInput(
                 periodId, exams.stream().map(ExamWithStudents::exam).toList(),
                 slots, venues, findStudentConflicts(exams));
@@ -307,7 +343,8 @@ public class ExamSchedulingInputService {
         List<SolverInput.Slot> slots = loadSlots(period).stream()
                 .map(slot -> new SolverInput.Slot(slot.timeslotId(), slot.date(), slot.startTime(), slot.endTime()))
                 .toList();
-        List<SolverInput.Venue> venues = loadSolverVenues(periodId, slots.size(), requirementIds);
+        List<SolverInput.Venue> venues = loadSolverVenues(period, slots.stream()
+                .map(SolverInput.Slot::timeslotId).collect(Collectors.toSet()), requirementIds);
 
         Set<Long> semesterIds = period.getSemesters().stream()
                 .map(SemesterEntity::getSemesterId)
@@ -322,13 +359,21 @@ public class ExamSchedulingInputService {
                 conflictPairs, sharedGroups, buildFixedAssignments(exams, venues));
     }
 
-    private List<SolverInput.Venue> loadSolverVenues(Long periodId, int slotCount, Set<Long> scheduledRequirementIds) {
+    private List<SolverInput.Venue> loadSolverVenues(
+            CalendarPeriodEntity period, Set<Long> slotIds, Set<Long> scheduledRequirementIds) {
+        Long periodId = period.getPeriodId();
+        int slotCount = slotIds.size();
         Map<Long, Set<Long>> blocked = new HashMap<>();
-        for (VenueAvailabilityEntity row : availabilityRepository.findByTimeslot_Period_PeriodIdAndIsAvailableFalse(periodId)) {
+        for (VenueAvailabilityEntity row : blockedRows(period, slotIds)) {
             blocked.computeIfAbsent(row.getId().getVenueId(), ignored -> new TreeSet<>())
                     .add(row.getId().getTimeslotId());
         }
-        for (var booked : allocationRepository.findBookedSlots(periodId, scheduledRequirementIds, TimetableStatus.ARCHIVED)) {
+        for (var booked : allocationRepository.findBookedSlots(
+                period.getStartingDate(), period.getEndDate(), scheduledRequirementIds, TimetableStatus.ARCHIVED)) {
+            // Bookings outside the exam sessions (e.g. a 07:00 lecture) do not concern the solver.
+            if (!slotIds.contains(booked.getTimeslotId())) {
+                continue;
+            }
             blocked.computeIfAbsent(booked.getVenueId(), ignored -> new TreeSet<>())
                     .add(booked.getTimeslotId());
         }

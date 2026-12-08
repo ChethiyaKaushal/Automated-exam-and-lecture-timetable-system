@@ -129,7 +129,8 @@ public class AdminVenueService {
 
         return new VenueTimeslotResponseDto(
                 slot.getTimeslotId(),
-                slot.getPeriod().getPeriodId(),
+                // Slots belong to the shared grid, not to one period.
+                null,
                 slot.getDate().toString(),
                 slot.getStartTime() == null
                 ? null
@@ -241,7 +242,7 @@ public class AdminVenueService {
                                 return new VenueBookingResponseDto(
                                         venue.getVenueId(),
                                         slot.getTimeslotId(),
-                                        slot.getPeriod().getPeriodId(),
+                                        timetable.getPeriod().getPeriodId(),
                                         event.getEventId(),
                                         slot.getDate().toString(),
                                         slot.getStartTime() == null

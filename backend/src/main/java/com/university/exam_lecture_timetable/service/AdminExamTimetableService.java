@@ -27,7 +27,6 @@ import com.university.exam_lecture_timetable.repository.AppUserRepository;
 import com.university.exam_lecture_timetable.repository.CalendarPeriodRepository;
 import com.university.exam_lecture_timetable.repository.EventRepository;
 import com.university.exam_lecture_timetable.repository.ModuleRepository;
-import com.university.exam_lecture_timetable.repository.TimeslotRepository;
 import com.university.exam_lecture_timetable.repository.TimetableRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -45,7 +44,7 @@ public class AdminExamTimetableService {
     private final EntityManager em;
     private final CalendarPeriodRepository periods;
     private final ModuleRepository modules;
-    private final TimeslotRepository slots;
+    private final ExamTimeslotService slots;
     private final TimetableRepository timetables;
     private final EventRepository events;
     private final AppUserRepository users;
@@ -54,7 +53,7 @@ public class AdminExamTimetableService {
     private final ExamTimetableReviewValidator reviews;
 
     public AdminExamTimetableService(
-            EntityManager em, CalendarPeriodRepository periods, ModuleRepository modules, TimeslotRepository slots,
+            EntityManager em, CalendarPeriodRepository periods, ModuleRepository modules, ExamTimeslotService slots,
             TimetableRepository timetables, EventRepository events, AppUserRepository users,
             ExamTimetableDraftService generator, GeminiExamTimetableService gemini, ExamTimetableReviewValidator reviews
     ) {
@@ -103,7 +102,7 @@ public class AdminExamTimetableService {
         }
         options.sort(Comparator.comparing(ExamOption::semester).thenComparing(ExamOption::moduleCode)
                 .thenComparing(ExamOption::moduleName).thenComparing(ExamOption::curriculum));
-        var slotOptions = slots.findByPeriod_PeriodIdOrderByDateAscTimeslotAsc(periodId).stream()
+        var slotOptions = slots.examSlots(period).stream()
                 .filter(slot -> slot.getDate() != null && slot.getStartTime() != null && slot.getEndTime() != null)
                 .sorted(Comparator.comparing(TimeslotEntity::getDate).thenComparing(TimeslotEntity::getStartTime))
                 .map(slot -> new SlotOption(slot.getTimeslotId(), slot.getDate().toString(), slot.getStartTime().toString()))

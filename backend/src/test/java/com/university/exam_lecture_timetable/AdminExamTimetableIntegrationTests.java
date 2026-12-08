@@ -34,7 +34,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import tools.jackson.databind.json.JsonMapper;
 
-@SpringBootTest
+@SpringBootTest(properties = "timetable.slots.grid-job.enabled=false")
 @AutoConfigureMockMvc
 @EnabledIfEnvironmentVariable(
         named = "TIMETABLE_ISOLATED_DB_TEST",
@@ -44,6 +44,9 @@ class AdminExamTimetableIntegrationTests {
 
     @Autowired
     AdminExamTimetableService service;
+
+    @Autowired
+    com.university.exam_lecture_timetable.service.HolidayService holidayService;
 
     @Autowired
     EntityManager em;
@@ -73,6 +76,8 @@ class AdminExamTimetableIntegrationTests {
         );
 
         var ids = tx.execute(status -> fixture());
+        // The grid job is off in tests, so copy the holiday-dates setting the way it does at startup.
+        holidayService.copyConfiguredHolidays();
 
         long period = createExamPeriod(ids.get(0));
 
@@ -436,57 +441,42 @@ class AdminExamTimetableIntegrationTests {
                 SetupResponse.class
         ).periodId();
 
+        // The period form fills the shared 06:00-21:00 grid for every day of the period ...
         assertEquals(
-                List.of(
-                        LocalDate.of(2026, 12, 18),
-                        LocalDate.of(2026, 12, 21),
-                        LocalDate.of(2026, 12, 22),
-                        LocalDate.of(2026, 12, 28)
-                ),
-                sql.queryForList(
-                        """
-                        select distinct date
-                        from timeslot
-                        where period_id = ?
-                        order by date
-                        """,
-                        LocalDate.class,
-                        periodId
-                )
-        );
-
-        assertEquals(
-                60,
-                sql.queryForObject(
-                        "select count(*) from timeslot where period_id = ?",
-                        Integer.class,
-                        periodId
-                )
-        );
-
-        assertEquals(
-                0,
+                11 * 30,
                 sql.queryForObject(
                         """
                         select count(*)
                         from timeslot
-                        where period_id = ?
-                        and (
-                            end_time - start_time <> interval '30 minutes'
-                            or timeslot <> to_char(date + start_time, 'HH24:MI')
-                            or not (
-                                (start_time >= time '09:00'
-                                    and end_time <= time '12:00')
-                                or
-                                (start_time >= time '13:30'
-                                    and end_time <= time '18:00')
-                            )
-                        )
+                        where date between date '2026-12-18' and date '2026-12-28'
+                        and end_time - start_time = interval '30 minutes'
+                        and timeslot = to_char(date + start_time, 'HH24:MI')
+                        and start_time >= time '06:00' and end_time <= time '21:00'
                         """,
-                        Integer.class,
-                        periodId
+                        Integer.class
                 )
         );
+
+        // ... saves its holiday ...
+        assertEquals(
+                "MANUAL",
+                sql.queryForObject(
+                        "select source from holiday where date = date '2026-12-24'",
+                        String.class
+                )
+        );
+
+        // ... and the exam view keeps only 09:00-12:00 and 13:30-18:00, Monday to Saturday, without holidays
+        // (24 from the form; 23 and 25 copied from the timetable.exam.holiday-dates setting).
+        var slots = service.setup(periodId).slots();
+        assertEquals(
+                List.of("2026-12-18", "2026-12-19", "2026-12-21", "2026-12-22", "2026-12-26", "2026-12-28"),
+                slots.stream().map(slot -> slot.date()).distinct().toList()
+        );
+        assertEquals(90, slots.size());
+        assertTrue(slots.stream().allMatch(slot ->
+                (slot.time().compareTo("09:00") >= 0 && slot.time().compareTo("11:30") <= 0)
+                        || (slot.time().compareTo("13:30") >= 0 && slot.time().compareTo("17:30") <= 0)));
 
         return periodId;
     }

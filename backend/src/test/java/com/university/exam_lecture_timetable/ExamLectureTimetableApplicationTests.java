@@ -11,7 +11,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(properties = "spring.jpa.hibernate.ddl-auto=none")
+// The grid job is off so this test never writes slots into the real database.
+@SpringBootTest(properties = {"spring.jpa.hibernate.ddl-auto=none", "timetable.slots.grid-job.enabled=false"})
 class ExamLectureTimetableApplicationTests {
 
 	@Autowired
