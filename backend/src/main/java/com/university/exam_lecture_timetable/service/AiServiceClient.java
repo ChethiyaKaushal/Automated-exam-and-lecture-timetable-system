@@ -39,7 +39,9 @@ public class AiServiceClient {
     public AiServiceClient(JsonMapper mapper,
                            @Value("${timetable.ai-service.url:http://localhost:8000}") String baseUrl,
                            @Value("${timetable.ai-service.timeout:PT10M}") Duration generateTimeout) {
-        this(mapper, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(),
+                // HTTP/1.1: Java's default HTTP/2 upgrade on plain http makes uvicorn reject POST requests with 400.
+                this(mapper, HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+                        .connectTimeout(Duration.ofSeconds(5)).build(),
                 URI.create(baseUrl.endsWith("/") ? baseUrl : baseUrl + "/"), generateTimeout);
     }
 
