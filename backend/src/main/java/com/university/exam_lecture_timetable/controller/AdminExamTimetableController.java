@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.*;
 import com.university.exam_lecture_timetable.dto.solver.SolverOutput;
 import com.university.exam_lecture_timetable.service.SolverTimetablePersistenceService;
 import com.university.exam_lecture_timetable.service.SolverTimetablePersistenceService.SaveResult;
+import com.university.exam_lecture_timetable.service.SolverTimetablePersistenceService.SolverDraft;
 
 @RestController
 @RequestMapping("/api/admin/exam-timetables")
@@ -105,5 +106,11 @@ public class AdminExamTimetableController {
     ) {
         var result = solverTimetables.save(periodId, output, principal.getName());
         return ResponseEntity.status(result.saved() ? 201 : 422).body(result);
+    }
+
+    /** Opens a saved solver draft with its exam parts, venues and student groups as they were saved. */
+    @GetMapping("/{periodId}/solver-drafts/{timetableId}")
+    public SolverDraft openSolverDraft(@PathVariable long periodId, @PathVariable long timetableId) {
+        return solverTimetables.open(periodId, timetableId);
     }
 }

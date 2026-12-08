@@ -369,4 +369,77 @@ class SolverTimetablePersistenceServiceTests {
         group.setGroupId(id);
         return group;
     }
+
+    // ---------- builders ----------
+
+    // ---------- open(): a saved draft read back ----------
+
+    /** Saves the output, then opens the saved timetable from the events that save() wrote. */
+    private SolverTimetablePersistenceService.SolverDraft saveAndOpen(SolverOutput output) {
+        assertTrue(service.save(1L, output, "admin").saved());
+        var timetable = ArgumentCaptor.forClass(TimetableEntity.class);
+        verify(timetables).save(timetable.capture());
+        var saved = ArgumentCaptor.forClass(EventEntity.class);
+        verify(events, atLeastOnce()).save(saved.capture());
+        timetable.getValue().getEvents().addAll(saved.getAllValues());
+        when(timetables.findById(77L)).thenReturn(Optional.of(timetable.getValue()));
+        return service.open(1L, 77L);
+    }
+
+    @Test
+    void savedDraftOpensWithTheSameExamsVenuesAndGroups() {
+        var output = validOutput();
+        var draft = saveAndOpen(output);
+
+        assertEquals(77L, draft.timetableId());
+        assertEquals(3, draft.version());
+        assertEquals("DRAFT", draft.status());
+        assertEquals(output.assignments().size(), draft.assignments().size());
+        for (int i = 0; i < output.assignments().size(); i++) {
+            var before = output.assignments().get(i);
+            var after = draft.assignments().get(i);
+            assertEquals(before.requirementId(), after.requirementId());
+            assertEquals(before.partNumber(), after.partNumber());
+            assertEquals(before.studentCount(), after.studentCount());
+            assertEquals(before.timeslotIds(), after.timeslotIds());
+            assertEquals(Set.copyOf(before.venues()), Set.copyOf(after.venues()));
+        }
+        // Times come from the saved slots: exam 102 uses slots 7..10 (13:30-15:30).
+        var second = draft.assignments().get(1);
+        assertEquals("2026-12-01", second.date());
+        assertEquals("13:30", second.startTime());
+        assertEquals("15:30", second.endTime());
+        assertEquals(7L, second.startTimeslotId());
+    }
+
+    @Test
+    void splitDrawingExamAndSharedVenueAreKeptWhenOpened() {
+        // Part 2 is listed first on purpose: parts are numbered by start time, not by list order.
+        var output = output(
+                exam(103, 2, 100, List.of(7L, 8L), room(1, 100, group(31, 100))),
+                exam(103, 1, 145, List.of(1L, 2L, 3L), room(2, 145, group(31, 145))),
+                exam(101, 1, 40, List.of(7L, 8L), room(1, 40, group(11, 40))));
+        var draft = saveAndOpen(output);
+
+        var parts = draft.assignments().stream()
+                .map(a -> a.requirementId() + "/" + a.partNumber() + "@" + a.startTimeslotId()).toList();
+        assertEquals(List.of("103/1@1", "101/1@7", "103/2@7"), parts);
+        // NCC holds exam 101 and part 2 of exam 103 in the same slots (140 seats, 140 students).
+        long inNcc = draft.assignments().stream()
+                .filter(a -> a.startTimeslotId() == 7L && a.venues().getFirst().venueId() == 1L).count();
+        assertEquals(2, inNcc);
+    }
+
+    @Test
+    void timetableOfAnotherPeriodIsNotOpened() {
+        var other = new CalendarPeriodEntity();
+        other.setPeriodId(2L);
+        var timetable = new TimetableEntity();
+        timetable.setPeriod(other);
+        timetable.setTimetableType(RequirementType.EXAM);
+        when(timetables.findById(5L)).thenReturn(Optional.of(timetable));
+
+        assertThrows(ExamTimetableReviewException.class, () -> service.open(1L, 5L));
+        assertThrows(ExamTimetableReviewException.class, () -> service.open(1L, 6L));
+    }
 }

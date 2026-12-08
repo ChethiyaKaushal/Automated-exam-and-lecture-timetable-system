@@ -1,17 +1,13 @@
 package com.university.exam_lecture_timetable.service;
 
+import com.university.exam_lecture_timetable.Mapper.SolverTimetableMapper;
 import com.university.exam_lecture_timetable.dto.solver.SolverOutput;
 import com.university.exam_lecture_timetable.dto.solver.SolverOutput.Assignment;
 import com.university.exam_lecture_timetable.entity.AppUserEntity;
 import com.university.exam_lecture_timetable.entity.AuditLogEntity;
 import com.university.exam_lecture_timetable.entity.CalendarPeriodEntity;
-import com.university.exam_lecture_timetable.entity.EventAllocationEntity;
-import com.university.exam_lecture_timetable.entity.EventEntity;
-import com.university.exam_lecture_timetable.entity.EventRequirementEntity;
-import com.university.exam_lecture_timetable.entity.EventSlotEntity;
 import com.university.exam_lecture_timetable.entity.ExamRequirementEntity;
 import com.university.exam_lecture_timetable.entity.RequirementType;
-import com.university.exam_lecture_timetable.entity.StudentGroupAllocationEntity;
 import com.university.exam_lecture_timetable.entity.StudentGroupEntity;
 import com.university.exam_lecture_timetable.entity.TimeslotEntity;
 import com.university.exam_lecture_timetable.entity.TimetableEntity;
@@ -40,16 +36,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Saves a solver timetable (SolverOutput) as a new DRAFT exam timetable.
+ * Saves a solver timetable (SolverOutput) as a new DRAFT exam timetable, and opens it again.
  *
  * <p>The output is first checked against the database. Only an output without problems is saved, and
- * everything is saved in one transaction:
- * <pre>
- * assignment (one exam part)  -> EventEntity
- * assignment.timeslotIds      -> EventSlotEntity
- * assignment.venues[]         -> EventAllocationEntity
- * venues[].groups[]           -> StudentGroupAllocationEntity (allocatedCount)
- * </pre>
+ * everything is saved in one transaction. The mapping itself is in SolverTimetableMapper.
  * Outputs with status INFEASIBLE, UNKNOWN or MODEL_INVALID are never saved.
  */
 @Service
@@ -87,6 +77,9 @@ public class SolverTimetablePersistenceService {
             return timetableId != null;
         }
     }
+
+    /** A saved solver draft read back from the database, in the solver output format. */
+    public record SolverDraft(Long timetableId, Integer version, String status, List<Assignment> assignments) {}
 
     /** The database facts an output is checked against. */
     record PeriodData(
@@ -127,7 +120,7 @@ public class SolverTimetablePersistenceService {
         timetables.save(timetable);
 
         for (Assignment assignment : output.assignments()) {
-            events.save(toEvent(timetable, assignment));
+            events.save(SolverTimetableMapper.toEvent(em, timetable, assignment));
         }
 
         var audit = new AuditLogEntity();
@@ -140,6 +133,20 @@ public class SolverTimetablePersistenceService {
                 + (output.unscheduled() == null ? 0 : output.unscheduled().size()) + " unscheduled exams");
         em.persist(audit);
         return new SaveResult(timetable.getTimetableId(), version, List.of());
+    }
+
+    /**
+     * Opens a saved exam timetable of the period with every exam part, venue and student group
+     * exactly as they were saved (shared venues and split drawing exams included).
+     */
+    @Transactional(readOnly = true)
+    public SolverDraft open(long periodId, long timetableId) {
+        var timetable = timetables.findById(timetableId)
+                .filter(t -> t.getPeriod().getPeriodId().equals(periodId))
+                .filter(t -> t.getDepartment() == null && t.getTimetableType() == RequirementType.EXAM)
+                .orElseThrow(() -> new ExamTimetableReviewException("Timetable not found for this exam period."));
+        return new SolverDraft(timetable.getTimetableId(), timetable.getVersionNum(), timetable.getStatus().name(),
+                SolverTimetableMapper.toAssignments(timetable.getEvents()));
     }
 
     private PeriodData load(CalendarPeriodEntity period, SolverOutput output) {
@@ -294,33 +301,6 @@ public class SolverTimetablePersistenceService {
         if (seatedTotal != a.studentCount()) {
             problems.add(exam + " seats " + seatedTotal + " students but has " + a.studentCount() + ".");
         }
-    }
-
-    private EventEntity toEvent(TimetableEntity timetable, Assignment assignment) {
-        var event = new EventEntity();
-        event.setTimetable(timetable);
-        event.setEventType("EXAM");
-        event.setRequirement(em.getReference(EventRequirementEntity.class, assignment.requirementId()));
-        for (Long slotId : assignment.timeslotIds()) {
-            var slot = new EventSlotEntity();
-            slot.setEvent(event);
-            slot.setTimeslot(em.getReference(TimeslotEntity.class, slotId));
-            event.getEventSlots().add(slot);
-        }
-        for (var venue : assignment.venues()) {
-            var allocation = new EventAllocationEntity();
-            allocation.setEvent(event);
-            allocation.setVenue(em.getReference(VenueEntity.class, venue.venueId()));
-            for (var group : venue.groups()) {
-                var seating = new StudentGroupAllocationEntity();
-                seating.setEventAllocation(allocation);
-                seating.setStudentGroup(em.getReference(StudentGroupEntity.class, group.groupId()));
-                seating.setAllocatedCount(group.allocatedCount());
-                allocation.getStudentGroups().add(seating);
-            }
-            event.getAllocations().add(allocation);
-        }
-        return event;
     }
 
     private static <T> List<T> nullToEmpty(List<T> list) {
