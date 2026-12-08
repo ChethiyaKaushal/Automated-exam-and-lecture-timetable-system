@@ -6,7 +6,8 @@
     (solve goes to diagnose when there is no timetable;
      verify goes to diagnose when the result is partial or fails the safety check)
 
-Every step calls a LangChain tool from tools.py. explain uses fixed text until Gemini is added (ATG-104).
+Every step calls a LangChain tool from tools.py. explain asks Gemini (explainer.py) to write the admin
+explanation from the tools' facts, and keeps the fixed text when Gemini is not configured or fails.
 """
 
 import operator
@@ -19,6 +20,7 @@ from langgraph.graph import END, START, StateGraph
 from app import solver_gateway
 from app.schemas import SolverInput, SolverOutput
 from app.schemas.solver_output import SOLVED, SolveStatus
+from app.workflow.explainer import Explainer, ExplainFacts
 from app.workflow.tools import ToolContext, build_tools
 
 NOT_SOLVED_TEXT = {
@@ -33,6 +35,7 @@ class WorkflowState(TypedDict, total=False):
     time_limit_seconds: float
     context: ToolContext
     tools: dict[str, BaseTool]
+    explainer: Explainer | None
     output: SolverOutput
     issues: list[str]
     hints: list[str]
@@ -95,7 +98,29 @@ def explain(state: WorkflowState) -> dict:
     hints = state.get("hints") or []
     if hints:
         text += " " + " ".join(hints[:5])
-    return {"explanation": text, "steps": ["explain: summary written."]}
+
+    explainer = state.get("explainer")
+    if explainer is None:
+        return {"explanation": text, "steps": ["explain: fixed text (Gemini not configured)."]}
+    facts = ExplainFacts(
+        status=output.status.value,
+        total_exams=total,
+        placed_exams=len({assignment.requirement_id for assignment in output.assignments}),
+        days_used=len({assignment.date for assignment in output.assignments}),
+        venues=len(problem.venues),
+        exam_days=len({slot.date for slot in problem.timeslots}),
+        clashing_pairs=len(problem.conflict_pairs),
+        problems=hints,
+        issues=state.get("issues") or [],
+        fallback=text,
+    )
+    try:
+        written = explainer(facts)
+    except Exception as error:  # Gemini is optional: a network or quota error must not lose the timetable
+        return {"explanation": text, "steps": [f"explain: fixed text (Gemini failed: {type(error).__name__})."]}
+    if not written:
+        return {"explanation": text, "steps": ["explain: fixed text (Gemini returned nothing)."]}
+    return {"explanation": written, "steps": ["explain: written by Gemini."]}
 
 
 def _after_solve(state: WorkflowState) -> str:
@@ -127,13 +152,14 @@ WORKFLOW = build_graph()
 
 
 def run_workflow(problem: SolverInput, solve_fn: solver_gateway.SolveFunction,
-                 time_limit_seconds: float) -> WorkflowResult:
+                 time_limit_seconds: float, explainer: Explainer | None = None) -> WorkflowResult:
     context = ToolContext(problem=problem, solve_fn=solve_fn)
     final = WORKFLOW.invoke({
         "problem": problem,
         "time_limit_seconds": time_limit_seconds,
         "context": context,
         "tools": build_tools(context),
+        "explainer": explainer,
         "steps": [],
     })
     return WorkflowResult(output=final["output"], explanation=final["explanation"], steps=final["steps"])
