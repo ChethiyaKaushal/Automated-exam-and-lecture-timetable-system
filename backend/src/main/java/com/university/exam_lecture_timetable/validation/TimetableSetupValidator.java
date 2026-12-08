@@ -148,9 +148,8 @@ public class TimetableSetupValidator {
     }
 
     /**
-     * Shared papers: each group has at least two different modules, every module has an exam in this
-     * request, a module is in one group only, and all modules of a group use the same required venue
-     * type and the same exam period.
+     * Validates shared exam groups and ensures all modules
+     * have the same venue type and exam period.
      */
     private void validateSharedPapers(SaveRequirementsRequest request, Map<Long, ModuleEntity> eligible,
                                       Map<Long, Long> periodBySemester) {

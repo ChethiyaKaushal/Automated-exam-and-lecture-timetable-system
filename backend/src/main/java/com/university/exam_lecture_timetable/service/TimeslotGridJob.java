@@ -8,12 +8,11 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-
 /**
- * Every night: adds the next day's time slots, so the grid always reaches 6 months ahead, and loads the
- * Sri Lanka public holidays for the same window. Also runs once at startup (then it also copies the
- * timetable.exam.holiday-dates setting into the holiday table), so a server that was off catches up.
- * Turn it off with timetable.slots.grid-job.enabled=false (tests do this).
+ * Runs daily to generate time slots for the next 6 months
+ * and load Sri Lankan public holidays.
+ * Also runs at startup to update missing slots and holidays.
+ * Can be disabled using the grid-job setting.
  */
 @Component
 @ConditionalOnProperty(name = "timetable.slots.grid-job.enabled", havingValue = "true", matchIfMissing = true)

@@ -16,9 +16,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * The shared time grid: 30-minute slots from 06:00 to 21:00 on every day, weekends included.
- * Lecture timetables, exam timetables and venue bookings all use these slots; each of them picks
- * the slots it needs (e.g. ExamTimeslotService keeps only the exam sessions).
+ * Creates 30-minute slots from 06:00 to 21:00 every day,
+ * including weekends, for lectures, exams and venue bookings.
  */
 @Service
 public class TimeslotGridService {
@@ -26,7 +25,6 @@ public class TimeslotGridService {
     static final LocalTime DAY_START = LocalTime.of(6, 0);
     static final LocalTime DAY_END = LocalTime.of(21, 0);
     static final int SLOT_MINUTES = 30;
-    /** The daily job keeps slots from today up to this far ahead. */
     static final Period AHEAD = Period.ofMonths(6);
     static final ZoneId ZONE = ZoneId.of("Asia/Colombo");
 
@@ -39,8 +37,8 @@ public class TimeslotGridService {
     }
 
     /**
-     * Creates the missing grid slots for every date in [from, to]. Slots that already exist are
-     * skipped, so running it twice adds nothing. Returns the number of slots added.
+     * Creates missing slots within the given date range.
+     * Skips existing slots and returns the number of slots added.
      */
     @Transactional
     public int createGrid(LocalDate from, LocalDate to) {
@@ -63,7 +61,10 @@ public class TimeslotGridService {
         return missing.size();
     }
 
-    /** Keeps the grid filled from today up to today + AHEAD. Returns the number of slots added. */
+    /**
+     * Fills missing slots from today up to the specified future date(6 months).
+     * Returns the number of slots added.
+     */
     @Transactional
     public int extendRollingWindow() {
         LocalDate today = LocalDate.now(ZONE);

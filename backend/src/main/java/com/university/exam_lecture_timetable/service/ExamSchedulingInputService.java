@@ -58,11 +58,6 @@ public class ExamSchedulingInputService {
         return prepare(periodId, true);
     }
 
-    /**
-     * The solver contract links requiredVenueType and fixedAssignments: an exam with a required type
-     * must list the venues it may use, all of that type. There is no table of chosen venues per exam
-     * yet, so every eligible venue of the required type is allowed and the solver picks among them.
-     */
     static List<SolverInput.FixedAssignment> buildFixedAssignments(
             List<SolverInput.Exam> exams, List<SolverInput.Venue> venues
     ) {

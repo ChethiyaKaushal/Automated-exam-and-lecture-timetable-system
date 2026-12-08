@@ -15,6 +15,5 @@ public interface VenueAvailabilityRepository extends JpaRepository<VenueAvailabi
     List<VenueAvailabilityEntity> findByIdTimeslotId(Long timeslotId);
     List<VenueAvailabilityEntity> findByIdVenueIdAndIsAvailableFalse(Long venueId);
 
-    /** Blocked venue/slot rows for slots with a date in [from, to]. */
     List<VenueAvailabilityEntity> findByTimeslot_DateBetweenAndIsAvailableFalse(LocalDate from, LocalDate to);
 }

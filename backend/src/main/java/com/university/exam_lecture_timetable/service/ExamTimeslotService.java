@@ -17,11 +17,6 @@ import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/**
- * Exam view of the shared time grid: which grid slots an exam period may use.
- * Exam slots are 09:00-12:00 and 13:30-18:00, Monday to Saturday (only Sunday is off), on days that
- * are not in the holiday table.
- */
 @Service
 public class ExamTimeslotService {
 
@@ -44,9 +39,8 @@ public class ExamTimeslotService {
     }
 
     /**
-     * Called when an exam period is created: saves the holidays from the period form (MANUAL),
-     * makes sure the grid has slots for the whole period (also beyond the 6-month window), and
-     * checks that at least one exam slot is left.
+     * Saves exam period holidays and generates the required timeslots.
+     * Checks that at least one exam slot is available.
      */
     @Transactional
     void createFor(CalendarPeriodEntity period, List<LocalDate> holidayDates) {
@@ -83,9 +77,8 @@ public class ExamTimeslotService {
     }
 
     /**
-     * Calendar months touched by the period that have no IMPORTED holiday at all. Every month has a
-     * Poya day, so such a month most likely means the public holidays were not loaded (no internet,
-     * or the period is further ahead than the 6-month import window).
+     * Finds months without imported public holidays.
+     * These holidays may not have been loaded yet.
      */
     @Transactional(readOnly = true)
     public List<YearMonth> monthsWithoutImportedHolidays(CalendarPeriodEntity period) {

@@ -14,8 +14,6 @@ import java.util.Set;
 @Getter
 @Setter
 @NoArgsConstructor
-// One shared grid of 30-minute slots (06:00-21:00 every day), not tied to a calendar period.
-// A period uses the slots whose date falls inside its date range.
 @Table(
         name = "timeslot",
         uniqueConstraints = {
