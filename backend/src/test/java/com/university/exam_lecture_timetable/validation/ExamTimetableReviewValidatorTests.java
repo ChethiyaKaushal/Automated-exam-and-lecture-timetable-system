@@ -62,6 +62,23 @@ class ExamTimetableReviewValidatorTests {
         assertTrue(result.issues().stream().anyMatch(issue -> issue.code().equals("DRAWING_SESSION")));
     }
 
+    @Test
+    void aDurationBetweenSlotsBooksTheNextWholeSlot() {
+        var loaded = new ExamSchedulingInputService.DraftInput(new ExamSchedulingInput(1L,
+                List.of(exam(1, "AA1201", "Short exam", 45)),
+                slots(), List.of(room(1, "DO1")), List.of()), true);
+
+        // 09:00 + 45 minutes needs two 30-minute slots: 09:00-10:00.
+        var review = ExamTimetableReviewValidator.review(loaded, List.of(new StartAssignment(1L, 1L)));
+        assertTrue(review.valid(), review.issues().toString());
+        assertEquals(List.of(1L, 2L), review.exams().getFirst().timeslotIds());
+        assertEquals("10:00", review.exams().getFirst().endTime());
+
+        // 11:30 leaves only one slot before the break, so 45 minutes does not fit there.
+        var late = ExamTimetableReviewValidator.review(loaded, List.of(new StartAssignment(1L, 6L)));
+        assertTrue(late.issues().stream().anyMatch(issue -> issue.code().equals("EXAM_DOES_NOT_FIT")));
+    }
+
     private static Exam exam(long id, String code, String name, int duration) {
         return new Exam(id, id, code, name, "C-23", duration, 40, List.of(new Group(id, 40)));
     }

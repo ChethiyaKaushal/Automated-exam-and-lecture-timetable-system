@@ -28,6 +28,7 @@ import {
 } from "@/features/timetable/utils/formatSemesterName";
 
 import {
+  DEFAULT_EXAM_DURATION,
   isValidExamDuration,
 } from "@/features/timetable/utils/examDuration";
 
@@ -93,6 +94,18 @@ export default function GeneratePage() {
 
   const [periodId, setPeriodId] =
     useState<number | null>(null);
+
+  // The academic period choice the loaded modules belong to. Going back to step 1 and on to step 2
+  // with the same choice keeps the module settings; a changed choice loads the modules again.
+  const [loadedSelection, setLoadedSelection] =
+    useState<string | null>(null);
+
+  const selectionKey = JSON.stringify([
+    academicYear.trim(),
+    startingDate,
+    endingDate,
+    [...semesterIds].sort((a, b) => a - b),
+  ]);
 
   // Generation state
 
@@ -257,6 +270,12 @@ export default function GeneratePage() {
       return;
     }
 
+    if (loadedSelection === selectionKey) {
+      setError("");
+      setStage("review");
+      return;
+    }
+
     inFlight.current = true;
     setBusy(true);
     setError("");
@@ -273,13 +292,15 @@ export default function GeneratePage() {
         rows.map(module => ({
           ...module,
           hasExam: false,
-          examDurationMinutes: 180,
+          examDurationMinutes: null,
           examGapDays: null,
           requiredVenueType: null,
         }))
       );
 
       setSharedGroups([]);
+
+      setLoadedSelection(selectionKey);
 
       setStage("review");
 
@@ -323,7 +344,7 @@ export default function GeneratePage() {
       )
       .map(
         module =>
-          `${module.moduleCode} ${module.moduleName}: select a duration between 30 minutes and 4 hours 30 minutes, in 30-minute intervals.`
+          `${module.moduleCode} ${module.moduleName}: enter a duration between 30 minutes and 4 hours 30 minutes.`
       );
 
     // Validate exam gap days
@@ -571,6 +592,18 @@ export default function GeneratePage() {
     module => module.hasExam
   ).length;
 
+  // Step 2 can be opened from the step bar once its modules are loaded for this academic period.
+  const canOpenRequirements =
+    loadedSelection !== null &&
+    (periodId !== null || loadedSelection === selectionKey);
+
+  function goToStep(step: "setup" | "review") {
+    if (busy || step === stage) return;
+    if (step === "review" && !canOpenRequirements) return;
+    setError("");
+    setStage(step);
+  }
+
   return (
     <div
       className={`mx-auto space-y-6 py-8 ${
@@ -616,23 +649,37 @@ export default function GeneratePage() {
             value: "review",
             label: "Exam requirements",
           },
-        ].map((step, index) => (
-          <li
-            key={step.value}
-            aria-current={
-              stage === step.value
-                ? "step"
-                : undefined
-            }
-            className={`rounded-full border px-4 py-2 ${
-              stage === step.value
-                ? "bg-[#f5c04a] border-[#f5c04a] font-bold"
-                : "border-[#ebdcb9]"
-            }`}
-          >
-            {index + 1}. {step.label}
-          </li>
-        ))}
+        ].map((step, index) => {
+          const current = stage === step.value;
+          const blocked =
+            busy ||
+            (step.value === "review" && !canOpenRequirements);
+
+          return (
+            <li key={step.value}>
+              <button
+                type="button"
+                aria-current={current ? "step" : undefined}
+                disabled={!current && blocked}
+                title={
+                  step.value === "review" && !canOpenRequirements
+                    ? "Choose the academic period and select Review modules first."
+                    : undefined
+                }
+                onClick={() =>
+                  goToStep(step.value as "setup" | "review")
+                }
+                className={`rounded-full border px-4 py-2 ${
+                  current
+                    ? "bg-[#f5c04a] border-[#f5c04a] font-bold"
+                    : "border-[#ebdcb9] hover:bg-[#fbf7ee] disabled:cursor-not-allowed disabled:opacity-50"
+                }`}
+              >
+                {index + 1}. {step.label}
+              </button>
+            </li>
+          );
+        })}
 
       </ol>
 
@@ -677,8 +724,15 @@ export default function GeneratePage() {
 
           </h2>
 
+          {periodId !== null && (
+            <p className="rounded-lg bg-[#fbf7ee] p-3 text-sm text-[#4b2a0a]">
+              Calendar period #{periodId} is saved, so its dates and semesters can no longer change.
+              Use step 2 to continue with its exam requirements.
+            </p>
+          )}
+
           <fieldset
-            disabled={busy}
+            disabled={busy || periodId !== null}
             className="grid gap-5 sm:grid-cols-2"
           >
 
@@ -930,7 +984,7 @@ export default function GeneratePage() {
 
           {/* Semester selection */}
 
-          <fieldset disabled={busy || loading}>
+          <fieldset disabled={busy || loading || periodId !== null}>
 
             <legend className="mb-3 text-sm font-bold">
 
@@ -1132,10 +1186,15 @@ export default function GeneratePage() {
             modules={modules}
             disabled={busy || requirementsSaved}
             onSelectAll={selected => {
+              // A selected module gets the default 3 h unless it already has a duration;
+              // an unselected module has no duration.
               setModules(rows =>
                 rows.map(row => ({
                   ...row,
                   hasExam: selected,
+                  examDurationMinutes: selected
+                    ? row.examDurationMinutes ?? DEFAULT_EXAM_DURATION
+                    : null,
                 }))
               );
 
@@ -1160,14 +1219,18 @@ export default function GeneratePage() {
               }
 
               setModules(rows =>
-                rows.map(row =>
-                  row.moduleId === moduleId
-                    ? {
-                        ...row,
-                        ...patch,
-                      }
-                    : row
-                )
+                rows.map(row => {
+                  if (row.moduleId !== moduleId) return row;
+                  const next = { ...row, ...patch };
+                  // Ticking "Has exam" fills the default 3 h; unticking empties the duration.
+                  if (patch.hasExam === true && next.examDurationMinutes == null) {
+                    next.examDurationMinutes = DEFAULT_EXAM_DURATION;
+                  }
+                  if (patch.hasExam === false) {
+                    next.examDurationMinutes = null;
+                  }
+                  return next;
+                })
               );
             }}
           />
