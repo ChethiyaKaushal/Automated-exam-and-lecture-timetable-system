@@ -1,3 +1,4 @@
+
 import { proxyVenues } from "@/services/server/timetableProxy";
 
 type Context = {
@@ -12,6 +13,8 @@ async function handle(request: Request, { params }: Context) {
   const valid =
     (path === "" && ["GET", "POST"].includes(method)) ||
     (path === "timeslots" && method === "GET") ||
+    (path === "dates" && method === "GET") ||
+    (/^[1-9]\d*\/day$/.test(path) && method === "GET") ||
     (/^[1-9]\d*$/.test(path) &&
       ["GET", "PUT", "DELETE"].includes(method)) ||
     (/^[1-9]\d*\/blocks$/.test(path) && method === "GET") ||
@@ -26,7 +29,12 @@ async function handle(request: Request, { params }: Context) {
     );
   }
 
-  return proxyVenues(path ? `/${path}` : "", request);
+  const query = new URL(request.url).search;
+
+  return proxyVenues(
+    `${path ? `/${path}` : ""}${query}`,
+    request
+  );
 }
 
 export {

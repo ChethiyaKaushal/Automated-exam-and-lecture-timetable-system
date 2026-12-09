@@ -1,5 +1,6 @@
 package com.university.exam_lecture_timetable.controller;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -13,11 +14,13 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.university.exam_lecture_timetable.dto.request.VenueRequestDto;
 import com.university.exam_lecture_timetable.dto.response.VenueBookingResponseDto;
+import com.university.exam_lecture_timetable.dto.response.VenueDayResponseDto;
 import com.university.exam_lecture_timetable.dto.response.VenueResponseDto;
 import com.university.exam_lecture_timetable.dto.response.VenueTimeslotResponseDto;
 import com.university.exam_lecture_timetable.exception.ConflictException;
@@ -70,6 +73,22 @@ public class AdminVenueController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable Long id) {
         venueService.delete(id);
+    }
+
+    @GetMapping("/{id}/day")
+    public VenueDayResponseDto day(
+            @PathVariable Long id,
+            @RequestParam("date") LocalDate date) {
+
+        return venueService.day(id, date);
+    }
+
+    @GetMapping("/dates")
+    public List<LocalDate> availableDates(
+            @RequestParam("from") LocalDate from,
+            @RequestParam("to") LocalDate to) {
+
+        return venueService.availableDates(from, to);
     }
 
     // Get all timeslots

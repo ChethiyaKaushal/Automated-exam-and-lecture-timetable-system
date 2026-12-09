@@ -1,6 +1,7 @@
 package com.university.exam_lecture_timetable;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -28,11 +29,16 @@ import com.university.exam_lecture_timetable.dto.response.ExamTimetableResponses
 import com.university.exam_lecture_timetable.dto.response.SetupResponse;
 import com.university.exam_lecture_timetable.entity.AppUserEntity;
 import com.university.exam_lecture_timetable.entity.DepartmentEntity;
+import com.university.exam_lecture_timetable.entity.EventAllocationEntity;
+import com.university.exam_lecture_timetable.entity.EventEntity;
+import com.university.exam_lecture_timetable.entity.EventSlotEntity;
 import com.university.exam_lecture_timetable.entity.ModuleEntity;
 import com.university.exam_lecture_timetable.entity.SemesterEntity;
 import com.university.exam_lecture_timetable.entity.StudentGroupEntity;
+import com.university.exam_lecture_timetable.entity.TimeslotEntity;
 import com.university.exam_lecture_timetable.entity.TimetableEntity;
 import com.university.exam_lecture_timetable.entity.TimetableStatus;
+import com.university.exam_lecture_timetable.entity.VenueEntity;
 import com.university.exam_lecture_timetable.exception.ConflictException;
 
 import jakarta.persistence.EntityManager;
@@ -679,6 +685,94 @@ class AdminVenueIntegrationTests {
                 .andExpect(jsonPath("$[0].startTime").exists())
                 .andExpect(jsonPath("$[0].endTime").exists());
 
+        // Venue Day View: verify saved exam bookings
+        String dayApi = API + "/" + venueId + "/day?date=2026-12-28";
+
+        mvc.perform(get(dayApi).with(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.date").value("2026-12-28"))
+                .andExpect(jsonPath("$.slots.length()").value(30))
+                .andExpect(jsonPath("$.slots[?(@.status == 'BOOKED')]")
+                        .value(org.hamcrest.Matchers.hasSize(4)))
+                .andExpect(jsonPath("$.slots[?(@.status == 'BOOKED')].events[*].moduleCode")
+                        .value(org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("BT1201"))))
+                .andExpect(jsonPath("$.slots[?(@.status == 'BOOKED')].events[*].timetableStatus")
+                        .value(org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("DRAFT"))))
+                .andExpect(jsonPath("$.slots[?(@.status == 'BOOKED')].events[*].eventId")
+                        .value(org.hamcrest.Matchers.hasSize(4)));
+
+        mvc.perform(put(API + "/" + venueId + "/blocks/" + startTimeslotId)
+                .with(admin).with(csrf()))
+                .andExpect(status().isConflict());
+
+        // Create a second event sharing the same venue and slot
+        Long secondEventId = tx.execute(status -> {
+
+            EventEntity originalEvent = em.createQuery(
+                    """
+                    select e from EventEntity e
+                    where e.timetable.timetableId = :timetableId
+                    """,
+                    EventEntity.class
+            )
+                    .setParameter("timetableId", saved.timetableId())
+                    .getSingleResult();
+
+            EventEntity secondEvent = new EventEntity();
+
+            secondEvent.setEventType(originalEvent.getEventType());
+            secondEvent.setTimetable(originalEvent.getTimetable());
+            secondEvent.setRequirement(originalEvent.getRequirement());
+
+            em.persist(secondEvent);
+
+            EventSlotEntity eventSlot = new EventSlotEntity();
+
+            eventSlot.setEvent(secondEvent);
+            eventSlot.setTimeslot(
+                    em.find(TimeslotEntity.class, startTimeslotId)
+            );
+
+            secondEvent.getEventSlots().add(eventSlot);
+            em.persist(eventSlot);
+
+            EventAllocationEntity allocation
+                    = new EventAllocationEntity();
+
+            allocation.setEvent(secondEvent);
+            allocation.setVenue(
+                    em.find(VenueEntity.class, venueId)
+            );
+
+            secondEvent.getAllocations().add(allocation);
+            em.persist(allocation);
+
+            em.flush();
+
+            return secondEvent.getEventId();
+        });
+
+        // Verify both events appear in the same slot
+        mvc.perform(get(dayApi).with(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(
+                        "$.slots[?(@.slotId == "
+                        + startTimeslotId
+                        + ")].status"
+                ).value(org.hamcrest.Matchers.contains("BOOKED")))
+                .andExpect(jsonPath(
+                        "$.slots[?(@.slotId == "
+                        + startTimeslotId
+                        + ")].events[*].eventId"
+                ).value(org.hamcrest.Matchers.hasSize(2)));
+
+        // Remove the additional test event
+        tx.executeWithoutResult(status -> {
+            EventEntity event
+                    = em.find(EventEntity.class, secondEventId);
+
+            em.remove(event);
+        });
         // Archive the saved timetable
         tx.executeWithoutResult(status -> {
 
@@ -696,6 +790,15 @@ class AdminVenueIntegrationTests {
         )
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$").isEmpty());
+
+        // Venue Day View: archived bookings must be excluded
+        mvc.perform(get(dayApi).with(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.slots.length()").value(30))
+                .andExpect(jsonPath("$.slots[?(@.status == 'BOOKED')]").isEmpty())
+                .andExpect(jsonPath("$.slots[?(@.status == 'AVAILABLE')]")
+                        .value(org.hamcrest.Matchers.hasSize(30)))
+                .andExpect(jsonPath("$.slots[*].events[*]").isEmpty());
     }
 
     @ExceptionHandler(ConflictException.class)
@@ -709,4 +812,162 @@ class AdminVenueIntegrationTests {
                         "message", ex.getMessage()
                 ));
     }
+
+    @Test
+    void venueDayShowsAvailableAndBlockedSlots()
+            throws Exception {
+
+        long venueId = createVenue("Day View Test Hall");
+        LocalDate date = LocalDate.of(2035, 1, 10);
+
+        Long slotId = tx.execute(status -> {
+            TimeslotEntity slot = new TimeslotEntity();
+
+            slot.setDate(date);
+            slot.setStartTime(LocalTime.of(6, 0));
+            slot.setEndTime(LocalTime.of(6, 30));
+            slot.setTimeslot("06:00-06:30");
+
+            em.persist(slot);
+
+            return slot.getTimeslotId();
+        });
+
+        String dayUrl = API + "/" + venueId
+                + "/day?date=" + date;
+
+        String blockUrl = API + "/" + venueId
+                + "/blocks/" + slotId;
+
+        // Available
+        mvc.perform(get(dayUrl)
+                .with(user("admin").roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.date")
+                        .value(date.toString()))
+                .andExpect(jsonPath("$.slots[0].start")
+                        .value("06:00"))
+                .andExpect(jsonPath("$.slots[0].end")
+                        .value("06:30"))
+                .andExpect(jsonPath("$.slots[0].status")
+                        .value("AVAILABLE"))
+                .andExpect(jsonPath("$.slots[0].events")
+                        .isEmpty());
+
+        // Block
+        mvc.perform(put(blockUrl)
+                .with(user("admin").roles("ADMIN"))
+                .with(csrf()))
+                .andExpect(status().isNoContent());
+
+        mvc.perform(get(dayUrl)
+                .with(user("admin").roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.slots[0].status")
+                        .value("BLOCKED"));
+
+        // Unblock
+        mvc.perform(delete(blockUrl)
+                .with(user("admin").roles("ADMIN"))
+                .with(csrf()))
+                .andExpect(status().isNoContent());
+
+        mvc.perform(get(dayUrl)
+                .with(user("admin").roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.slots[0].status")
+                        .value("AVAILABLE"));
+
+        // Cleanup
+        mvc.perform(delete(API + "/" + venueId)
+                .with(user("admin").roles("ADMIN"))
+                .with(csrf()))
+                .andExpect(status().isNoContent());
+
+        tx.executeWithoutResult(status -> {
+            em.remove(em.find(TimeslotEntity.class, slotId));
+        });
+    }
+
+    @Test
+    void venueDayReturnsEmptySlotsForMissingDate()
+            throws Exception {
+
+        long venueId = createVenue("Empty Day Test Hall");
+
+        mvc.perform(get(API + "/" + venueId
+                + "/day?date=2099-01-01")
+                .with(user("admin").roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.slots").isArray())
+                .andExpect(jsonPath("$.slots").isEmpty());
+
+        mvc.perform(delete(API + "/" + venueId)
+                .with(user("admin").roles("ADMIN"))
+                .with(csrf()))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void venueDayForUnknownVenueReturnsNotFound()
+            throws Exception {
+
+        mvc.perform(get(API + "/" + Long.MAX_VALUE
+                + "/day?date=2035-01-10")
+                .with(user("admin").roles("ADMIN")))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void studentCannotAccessVenueDay()
+            throws Exception {
+
+        long venueId = createVenue("Restricted Day Hall");
+
+        mvc.perform(get(API + "/" + venueId
+                + "/day?date=2035-01-10")
+                .with(user("student").roles("STUDENT")))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(delete(API + "/" + venueId)
+                .with(user("admin").roles("ADMIN"))
+                .with(csrf()))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void holidaysEndpointReturnsList()
+            throws Exception {
+
+        mvc.perform(get("/api/admin/holidays")
+                .param("from", "2026-12-01")
+                .param("to", "2026-12-31")
+                .with(user("admin").roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+    }
+
+    @Test
+    void reversedHolidayDateRangeReturnsBadRequest()
+            throws Exception {
+
+        mvc.perform(get("/api/admin/holidays")
+                .param("from", "2026-12-31")
+                .param("to", "2026-12-01")
+                .with(user("admin").roles("ADMIN")))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void availableDatesEndpointReturnsList()
+            throws Exception {
+
+        mvc.perform(get(API + "/dates")
+                .param("from", "2026-12-01")
+                .param("to", "2026-12-31")
+                .with(user("admin").roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+    }
+
 }
