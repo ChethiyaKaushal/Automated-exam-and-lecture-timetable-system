@@ -8,6 +8,7 @@ import com.university.exam_lecture_timetable.dto.response.ExamTimetableResponses
 import com.university.exam_lecture_timetable.dto.response.ExamTimetableResponses.ExamOption;
 import com.university.exam_lecture_timetable.dto.response.ExamTimetableResponses.PeriodOption;
 import com.university.exam_lecture_timetable.dto.response.ExamTimetableResponses.Preview;
+import com.university.exam_lecture_timetable.dto.response.ExamTimetableResponses.Published;
 import com.university.exam_lecture_timetable.dto.response.ExamTimetableResponses.Review;
 import com.university.exam_lecture_timetable.dto.response.ExamTimetableResponses.Saved;
 import com.university.exam_lecture_timetable.dto.response.ExamTimetableResponses.Setup;
@@ -31,6 +32,7 @@ import com.university.exam_lecture_timetable.repository.ModuleRepository;
 import com.university.exam_lecture_timetable.repository.TimetableRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -109,9 +111,9 @@ public class AdminExamTimetableService {
                 .map(slot -> new SlotOption(slot.getTimeslotId(), slot.getDate().toString(), slot.getStartTime().toString()))
                 .toList();
         var drafts = timetables.findByPeriod_PeriodIdAndDepartment_DepartmentId(periodId, null).stream()
-                .filter(t -> t.getTimetableType() == RequirementType.EXAM && t.getStatus() == TimetableStatus.DRAFT)
+                .filter(t -> t.getTimetableType() == RequirementType.EXAM && isOpenable(t.getStatus()))
                 .sorted(Comparator.comparing(TimetableEntity::getVersionNum).reversed())
-                .map(t -> new DraftOption(t.getTimetableId(), t.getVersionNum())).toList();
+                .map(t -> new DraftOption(t.getTimetableId(), t.getVersionNum(), t.getStatus().name())).toList();
         return new Setup(option(period), List.copyOf(options), slotOptions, drafts);
     }
 
@@ -188,7 +190,7 @@ public class AdminExamTimetableService {
         var timetable = timetables.findById(timetableId)
                 .filter(t -> t.getPeriod().getPeriodId().equals(periodId))
                 .filter(t -> t.getDepartment() == null && t.getTimetableType() == RequirementType.EXAM
-                        && t.getStatus() == TimetableStatus.DRAFT)
+                        && isOpenable(t.getStatus()))
                 .orElseThrow(() -> new ExamTimetableReviewException("Draft not found for this exam period."));
         // The saved parts with their exact seats per venue and group: a later manual edit is checked
         // against the draft as saved.
@@ -247,6 +249,67 @@ public class AdminExamTimetableService {
             throw new ExamTimetableReviewException("Select a valid exam period.");
         }
         return period;
+    }
+
+    /**
+     * Publishes a saved draft of the period. Every active exam must be placed in it. The timetable that was
+     * published before for this period is archived, so the period has one published timetable.
+     * Editing a published timetable later saves a new draft version, which can be published in turn.
+     */
+    @Transactional
+    public Published publish(long periodId, long timetableId, String username) {
+        var period = requirePeriod(periodId, true);
+        var timetable = timetables.findById(timetableId)
+                .filter(t -> t.getPeriod().getPeriodId().equals(period.getPeriodId()))
+                .filter(t -> t.getDepartment() == null && t.getTimetableType() == RequirementType.EXAM)
+                .orElseThrow(() -> new ExamTimetableReviewException("Draft not found for this exam period."));
+        if (timetable.getStatus() != TimetableStatus.DRAFT) {
+            throw new ExamTimetableReviewException("Only a draft can be published; this timetable is "
+                    + timetable.getStatus().name().toLowerCase() + ".");
+        }
+
+        var placed = new java.util.HashSet<Long>();
+        timetable.getEvents().forEach(event -> placed.add(event.getRequirement().getRequirementId()));
+        var missing = em.createQuery("""
+                        select module.moduleCode from ExamRequirementEntity exam
+                        join exam.requirement requirement join requirement.module module
+                        where requirement.period.periodId = :periodId
+                            and requirement.requirementType = :type and exam.hasExam = true
+                            and exam.requirementId not in :placed
+                        order by module.moduleCode
+                        """, String.class)
+                .setParameter("periodId", periodId)
+                .setParameter("type", RequirementType.EXAM)
+                .setParameter("placed", placed.isEmpty() ? java.util.Set.of(-1L) : placed)
+                .getResultList();
+        if (!missing.isEmpty()) {
+            throw new ExamTimetableReviewException("Place every exam before publishing. Not placed yet: "
+                    + String.join(", ", missing) + ".");
+        }
+
+        AppUserEntity admin = users.findByUsername(username)
+                .orElseThrow(() -> new ExamTimetableReviewException("The authenticated admin account no longer exists."));
+        timetables.findByPeriod_PeriodIdAndDepartment_DepartmentId(periodId, null).stream()
+                .filter(t -> t.getTimetableType() == RequirementType.EXAM && t.getStatus() == TimetableStatus.PUBLISHED)
+                .forEach(t -> t.setStatus(TimetableStatus.ARCHIVED));
+        timetable.setStatus(TimetableStatus.PUBLISHED);
+        timetable.setPublishedAt(Instant.now());
+        timetable.setPublishedByUser(admin);
+
+        var audit = new AuditLogEntity();
+        audit.setAction("EXAM_TIMETABLE_PUBLISHED");
+        audit.setEntryType("TIMETABLE");
+        audit.setEntityId(timetable.getTimetableId().toString());
+        audit.setUser(admin);
+        audit.setDetails("Version " + timetable.getVersionNum() + " of period " + periodId + " published");
+        em.persist(audit);
+        return new Published(timetable.getTimetableId(), timetable.getVersionNum(),
+                timetable.getStatus().name(), timetable.getPublishedAt().toString());
+    }
+
+    /** Drafts and the published timetable can be opened; archived ones cannot. */
+    private static boolean isOpenable(TimetableStatus status) {
+        return status == TimetableStatus.DRAFT || status == TimetableStatus.PUBLISHED;
     }
 
     private static PeriodOption option(CalendarPeriodEntity period) {

@@ -1,6 +1,7 @@
 import { api, ApiError } from "./api";
 import type {
-  Assignment, Engine, ExamPeriod, ExamSetup, GeneratedDraft, Preview, Review, SavedDraft, SolverDraft, SolverEngine,
+  Assignment, Engine, ExamPeriod, ExamSetup, GeneratedTimetable, Preview, Published, Review, SavedDraft, SolverDraft,
+  SolverEngine,
 } from "./types";
 
 export const examApi = {
@@ -12,19 +13,22 @@ export const examApi = {
   save: (periodId: number, assignments: Assignment[], manualStudentReview: boolean) =>
     api<SavedDraft>(`exams/${periodId}/drafts`, { assignments, manualStudentReview }),
   generate: (periodId: number, solver: SolverEngine) =>
-    api<GeneratedDraft>(`exams/${periodId}/solver-drafts/generate?solver=${solver}`, {}),
+    api<GeneratedTimetable>(`exams/${periodId}/solver-drafts/generate?solver=${solver}`, {}),
   openSolverDraft: (periodId: number, timetableId: number) =>
     api<SolverDraft>(`exams/${periodId}/solver-drafts/${timetableId}`),
+  publish: (periodId: number, timetableId: number) =>
+    api<Published>(`exams/${periodId}/drafts/${timetableId}/publish`, {}),
 };
 
 export const isSolverEngine = (engine: Engine): engine is SolverEngine => engine === "gurobi" || engine === "cp-sat";
 
 /** The solver body sent with a 422 (no timetable, or an output that did not match the database). */
-export function rejectedGeneration(error: unknown): GeneratedDraft | undefined {
+export function rejectedGeneration(error: unknown): GeneratedTimetable | undefined {
   if (!(error instanceof ApiError) || error.status !== 422 || !error.data || typeof error.data !== "object"
       || !("problems" in error.data)) return undefined;
-  return error.data as GeneratedDraft;
+  return error.data as GeneratedTimetable;
 }
+
 
 export function rejectedReview(error: unknown): Review | undefined {
   if (!(error instanceof ApiError) || error.status !== 422 || !error.data || typeof error.data !== "object"

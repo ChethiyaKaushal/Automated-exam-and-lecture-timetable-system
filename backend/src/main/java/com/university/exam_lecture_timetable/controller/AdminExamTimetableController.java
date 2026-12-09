@@ -3,6 +3,7 @@ package com.university.exam_lecture_timetable.controller;
 import com.university.exam_lecture_timetable.dto.request.DraftRequest;
 import com.university.exam_lecture_timetable.dto.request.ExamSettings;
 import com.university.exam_lecture_timetable.dto.request.StartAssignment;
+import com.university.exam_lecture_timetable.dto.response.ExamTimetableResponses.Published;
 import com.university.exam_lecture_timetable.dto.response.ExamTimetableResponses.PeriodOption;
 import com.university.exam_lecture_timetable.dto.response.ExamTimetableResponses.Preview;
 import com.university.exam_lecture_timetable.dto.response.ExamTimetableResponses.Review;
@@ -86,6 +87,12 @@ public class AdminExamTimetableController {
         var result = timetables.save(periodId, assignments(request),
                 Boolean.TRUE.equals(request.manualStudentReview()), principal.getName());
         return ResponseEntity.status(result.timetableId() == null ? 422 : 201).body(result);
+    }
+
+    /** Publishes a saved draft; the period's earlier published timetable is archived. */
+    @PostMapping("/{periodId}/drafts/{timetableId}/publish")
+    public Published publish(@PathVariable long periodId, @PathVariable long timetableId, Principal principal) {
+        return timetables.publish(periodId, timetableId, principal.getName());
     }
 
     private static List<StartAssignment> assignments(DraftRequest request) {

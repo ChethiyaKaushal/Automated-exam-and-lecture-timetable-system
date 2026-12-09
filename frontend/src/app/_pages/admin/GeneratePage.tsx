@@ -12,14 +12,23 @@ import {
   examApi,
   isSolverEngine,
   rejectedGeneration,
+  rejectedReview,
   storePreview,
 } from "@/features/timetable/examApi";
+
+import {
+  ExamTimetableEditor,
+  TimetableIssues,
+} from "@/features/timetable/components/ExamTimetableEditor";
 
 import type {
   AcademicYear,
   Engine,
-  GeneratedDraft,
+  GeneratedTimetable,
   Module,
+  Preview,
+  ReviewIssue,
+  Timeslot,
   Semester,
   ExamModuleRow,
 } from "@/features/timetable/types";
@@ -36,6 +45,8 @@ import {
 } from "@/features/timetable/utils/examDuration";
 
 type Row = ExamModuleRow;
+
+type Stage = "setup" | "review" | "result";
 
 const input =
   "mt-2 w-full rounded-xl border border-[#d9c59f] bg-white px-3 py-2.5 text-sm";
@@ -93,7 +104,7 @@ export default function GeneratePage() {
     useState<number[][]>([]);
 
   const [stage, setStage] =
-    useState<"setup" | "review">("setup");
+    useState<Stage>("setup");
 
   const [periodId, setPeriodId] =
     useState<number | null>(null);
@@ -121,10 +132,20 @@ export default function GeneratePage() {
   const [engine, setEngine] =
     useState<Engine>("gurobi");
 
-  // Last solver run (explanation, problems and the saved draft id)
+  // Last solver run (not saved): its timetable, explanation and problems. Shown on the Result tab.
 
   const [generation, setGeneration] =
-    useState<GeneratedDraft | null>(null);
+    useState<GeneratedTimetable | null>(null);
+
+  // The Result tab's timetable, with the admin's edits; saved only with "Save as Draft".
+  const [resultPreview, setResultPreview] =
+    useState<Preview | null>(null);
+
+  const [resultSlots, setResultSlots] =
+    useState<Timeslot[]>([]);
+
+  const [saveIssues, setSaveIssues] =
+    useState<ReviewIssue[]>([]);
 
   const [requirementsSaved, setRequirementsSaved] =
     useState(false);
@@ -413,6 +434,8 @@ export default function GeneratePage() {
     setBusy(true);
     setError("");
     setGeneration(null);
+    setResultPreview(null);
+    setSaveIssues([]);
 
     try {
       // Step 1: Create calendar period
@@ -530,38 +553,38 @@ export default function GeneratePage() {
       const dashboard =
         `/admin/exam-timetable?periodId=${id}`;
 
-      // Step 3 (solver): DB -> ai-service -> saved draft
+      // Step 3 (solver): DB -> ai-service -> Result tab. Nothing is saved until "Save as Draft".
 
       if (isSolverEngine(engine)) {
         setBusyMessage(
           "The solver is building the timetable. This can take a few minutes."
         );
 
+        let result: GeneratedTimetable;
         try {
-          const result = await examApi.generate(
+          result = await examApi.generate(
             id,
             engine
           );
-
-          setGeneration(result);
-
-          if (result.timetableId !== null) {
-            router.push(
-              `${dashboard}&draftId=${result.timetableId}`
-            );
-          }
         } catch (error) {
           const rejected = rejectedGeneration(error);
 
           if (!rejected) throw error;
 
-          setGeneration(rejected);
-          setErrors(
-            rejected.problems.length
-              ? rejected.problems
-              : ["The solver did not save a timetable."]
-          );
+          result = rejected;
         }
+
+        setGeneration(result);
+
+        if (result.found) {
+          setResultSlots((await examApi.setup(id)).slots);
+          setResultPreview({
+            assignments: result.assignments,
+            review: result.review,
+          });
+        }
+
+        setStage("result");
 
         return;
       }
@@ -642,18 +665,66 @@ export default function GeneratePage() {
     loadedSelection !== null &&
     (periodId !== null || loadedSelection === selectionKey);
 
-  function goToStep(step: "setup" | "review") {
-    if (busy || step === stage) return;
-    if (step === "review" && !canOpenRequirements) return;
+  // Step 3 can be opened once the solver has run for this period.
+  const canOpenResult = generation !== null;
+
+  function canOpen(step: Stage) {
+    if (step === "review") return canOpenRequirements;
+    if (step === "result") return canOpenResult;
+    return true;
+  }
+
+  function goToStep(step: Stage) {
+    if (busy || step === stage || !canOpen(step)) return;
     setError("");
     setStage(step);
+  }
+
+  // "Edit requirements": back to step 2 with the requirements editable; Generate saves them again.
+  function editRequirements() {
+    if (busy) return;
+    setRequirementsSaved(false);
+    setError("");
+    setStage("review");
+  }
+
+  // "Change exam period": a saved period cannot change, so start again with a new one.
+  function changePeriod() {
+    if (busy) return;
+    setPeriodId(null);
+    setRequirementsSaved(false);
+    setGeneration(null);
+    setResultPreview(null);
+    setError("");
+    setStage("setup");
+  }
+
+  // "Save as Draft": the (edited) result is checked again and saved, then the exam timetable page opens it.
+  async function saveResultAsDraft() {
+    if (inFlight.current || periodId === null || !resultPreview?.review.valid) return;
+    inFlight.current = true;
+    setBusy(true);
+    setBusyMessage("Saving the draft timetable...");
+    setError("");
+    setSaveIssues([]);
+    try {
+      const saved = await examApi.save(periodId, resultPreview.assignments, true);
+      router.push(`/admin/exam-timetable?periodId=${periodId}&draftId=${saved.timetableId}`);
+    } catch (error) {
+      const review = rejectedReview(error);
+      if (review?.issues.length) setSaveIssues(review.issues);
+      else setErrors(errorMessages(error));
+    } finally {
+      setBusy(false);
+      inFlight.current = false;
+    }
   }
 
   return (
     <div
       className={`mx-auto space-y-6 py-8 ${
         // The module table needs the full width; the setup form stays narrow.
-        stage === "review"
+        stage !== "setup"
           ? "max-w-[1700px] px-3 sm:px-4"
           : "max-w-6xl px-4 sm:px-8"
       }`}
@@ -694,11 +765,15 @@ export default function GeneratePage() {
             value: "review",
             label: "Exam requirements",
           },
+          {
+            value: "result",
+            label: "Result",
+          },
         ].map((step, index) => {
           const current = stage === step.value;
           const blocked =
             busy ||
-            (step.value === "review" && !canOpenRequirements);
+            !canOpen(step.value as Stage);
 
           return (
             <li key={step.value}>
@@ -709,10 +784,12 @@ export default function GeneratePage() {
                 title={
                   step.value === "review" && !canOpenRequirements
                     ? "Choose the academic period and select Review modules first."
-                    : undefined
+                    : step.value === "result" && !canOpenResult
+                      ? "Generate the timetable first."
+                      : undefined
                 }
                 onClick={() =>
-                  goToStep(step.value as "setup" | "review")
+                  goToStep(step.value as Stage)
                 }
                 className={`rounded-full border px-4 py-2 ${
                   current
@@ -1365,13 +1442,15 @@ export default function GeneratePage() {
 
             </button>
 
-            {generation?.timetableId != null && (
-              <Link
+            {generation && stage === "review" && (
+              <button
+                type="button"
                 className="text-sm underline"
-                href={`/admin/exam-timetable?periodId=${periodId}&draftId=${generation.timetableId}`}
+                disabled={busy}
+                onClick={() => goToStep("result")}
               >
-                Open draft version {generation.version}
-              </Link>
+                Back to the last result
+              </button>
             )}
 
             {previewReady && (
@@ -1385,17 +1464,113 @@ export default function GeneratePage() {
 
           </div>
 
-          {generation && (generation.explanation || generation.solverStatus) && (
-            <div className="rounded-xl border border-[#d9c59f] bg-[#fffaf0] p-4 text-sm">
-              <p className="font-semibold">
-                {generation.solver ?? "Solver"} result: {generation.solverStatus ?? "unknown"}
+        </section>
+      )}
+
+      {/* Result: the solver's timetable before it is saved */}
+
+      {stage === "result" && generation && (
+        <section className="space-y-5 rounded-2xl border border-[#ebdcb9] bg-white p-3 sm:p-5">
+
+          <div className="flex flex-wrap items-start justify-between gap-4">
+
+            <div>
+              <h2 className="text-xl font-bold text-[#4b2a0a]">
+                Result
+              </h2>
+              <p className="mt-1 text-sm text-slate-600">
+                {generation.solver ?? "Solver"}: {generation.solverStatus ?? "unknown"}
+                {generation.found
+                  ? " · draft timetable, not saved yet"
+                  : " · no timetable was saved"}
               </p>
-              {generation.explanation && (
-                <p className="mt-2 whitespace-pre-line">
-                  {generation.explanation}
-                </p>
-              )}
             </div>
+
+            {generation.found && resultPreview ? (
+              <div className="flex flex-wrap items-center gap-3">
+                {busy && (
+                  <span role="status" className="flex items-center gap-2 text-sm text-slate-600">
+                    <Loader2 size={16} className="animate-spin" />
+                    {busyMessage}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className={button}
+                  disabled={busy || !resultPreview.review.valid}
+                  onClick={() => void saveResultAsDraft()}
+                >
+                  Save as Draft
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  className={button}
+                  disabled={busy}
+                  onClick={editRequirements}
+                >
+                  Edit requirements
+                </button>
+                <button
+                  type="button"
+                  className="text-sm underline"
+                  disabled={busy}
+                  onClick={changePeriod}
+                >
+                  Change exam period
+                </button>
+              </div>
+            )}
+
+          </div>
+
+          {generation.explanation && (
+            <div className="rounded-xl border border-[#d9c59f] bg-[#fffaf0] p-4 text-sm">
+              <p className="whitespace-pre-line">
+                {generation.explanation}
+              </p>
+            </div>
+          )}
+
+          {!generation.found && (
+            <section role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
+              <h3 className="font-bold">
+                The timetable could not be generated
+              </h3>
+              <ul className="mt-2 list-disc space-y-1 pl-5">
+                {(generation.problems.length
+                  ? generation.problems
+                  : ["The solver did not find a timetable for these requirements."]
+                ).map((problem, index) => (
+                  <li key={`${index}-${problem}`}>{problem}</li>
+                ))}
+              </ul>
+              <p className="mt-3">
+                Edit the exam requirements (for example durations, gap days or venue types) and generate again.
+              </p>
+            </section>
+          )}
+
+          {saveIssues.length > 0 && resultPreview && (
+            <TimetableIssues
+              title="Could not save the draft"
+              messages={[]}
+              issues={saveIssues}
+              exams={resultPreview.review.exams}
+            />
+          )}
+
+          {generation.found && resultPreview && periodId !== null && (
+            <ExamTimetableEditor
+              periodId={periodId}
+              slots={resultSlots}
+              preview={resultPreview}
+              editable
+              disabled={busy}
+              onPreviewChange={setResultPreview}
+            />
           )}
 
         </section>

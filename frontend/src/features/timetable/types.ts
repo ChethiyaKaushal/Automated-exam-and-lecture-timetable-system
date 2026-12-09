@@ -38,7 +38,9 @@ export type ExamPeriod = {
 };
 
 export type Timeslot = { id: number; date: string; time: string };
-export type DraftVersion = { id: number; version: number };
+export type TimetableStatus = "DRAFT" | "PUBLISHED";
+export type DraftVersion = { id: number; version: number; status?: TimetableStatus };
+export type Published = { timetableId: number; version: number; status: TimetableStatus; publishedAt: string };
 export type VenueSeats = {
   venueId: number;
   allocatedCount: number;
@@ -91,10 +93,14 @@ export type Review = {
 export type Preview = { assignments: Assignment[]; review: Review };
 export type SavedDraft = { timetableId: number; version: number; review: Review };
 
-/** Result of the solver pipeline (DB -> ai-service -> saved draft). timetableId is null when nothing was saved. */
-export type GeneratedDraft = {
-  timetableId: number | null;
-  version: number | null;
+/**
+ * A solver result that is NOT saved yet (the Result tab). found = it can be saved as it is; then
+ * assignments + review are its timetable (the shape of a draft preview). problems say why when not found.
+ */
+export type GeneratedTimetable = {
+  found: boolean;
+  assignments: Assignment[];
+  review: Review;
   problems: string[];
   solverStatus: string | null;
   solver: string | null;

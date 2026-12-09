@@ -126,13 +126,38 @@ public class TimetableSetupService {
             }
         }
 
-        for (var input : request.modules()) {
-            if (!Boolean.TRUE.equals(input.hasExam())) {
-                continue;
+        // Requirements saved before for this period (saving again updates them: "Edit requirements").
+        Map<String, EventRequirementEntity> saved = new HashMap<>();
+        for (Long periodId : new java.util.HashSet<>(valid.periodBySemester().values())) {
+            for (var existing : requirements.findByPeriod_PeriodId(periodId)) {
+                if (existing.getRequirementType() == RequirementType.EXAM && existing.getExamRequirement() != null) {
+                    saved.put(periodId + ":" + existing.getModule().getModuleId(), existing);
+                }
             }
+        }
 
+        for (var input : request.modules()) {
             var module = valid.eligibleModules().get(input.moduleId());
             Long periodId = valid.periodBySemester().get(module.getSemester().getSemesterId());
+            boolean hasExam = Boolean.TRUE.equals(input.hasExam());
+
+            var existing = saved.get(periodId + ":" + input.moduleId());
+            if (existing != null) {
+                ExamRequirementEntity exam = existing.getExamRequirement();
+                exam.setHasExam(hasExam);
+                if (hasExam) {
+                    exam.setExamDurationMinutes(input.examDurationMinutes());
+                    exam.setExamGapDays(input.examGapDays());
+                    exam.setRequiredVenueType(input.requiredVenueType());
+                    exam.setSharedGroupNo(sharedGroupNo.get(input.moduleId()));
+                } else {
+                    exam.setSharedGroupNo(null);
+                }
+                continue;
+            }
+            if (!hasExam) {
+                continue;
+            }
 
             EventRequirementEntity requirement = new EventRequirementEntity();
             requirement.setModule(module);
