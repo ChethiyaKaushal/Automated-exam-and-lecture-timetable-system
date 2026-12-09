@@ -15,8 +15,6 @@ import {
 } from "@/features/timetable/utils/formatSemesterName";
 
 import {
-  HOUR_OPTIONS,
-  MINUTE_OPTIONS,
   splitDuration,
   toTotalMinutes,
   isValidExamDuration,
@@ -45,6 +43,15 @@ type Props = {
     >
   ) => void;
 };
+
+// Duration typed as hours and minutes: both empty = no duration; minutes are kept to 0-59.
+function typedDuration(hoursText: string, minutesText: string): number | null {
+  if (hoursText.trim() === "" && minutesText.trim() === "") return null;
+  const hours = Math.max(0, Math.trunc(Number(hoursText || 0)));
+  const minutes = Math.min(59, Math.max(0, Math.trunc(Number(minutesText || 0))));
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
+  return toTotalMinutes(hours, minutes);
+}
 
 const VENUE_TYPES: {
   value: ExamVenueType;
@@ -449,10 +456,16 @@ export default function ExamModuleForm({
                               `${module.moduleCode}, ${module.moduleName}, ${heading}`;
 
                             const duration =
-                              module.examDurationMinutes ?? 0;
+                              module.examDurationMinutes;
 
                             const { hours, minutes } =
-                              splitDuration(duration);
+                              splitDuration(duration ?? 0);
+
+                            const hoursText =
+                              duration == null ? "" : String(hours);
+
+                            const minutesText =
+                              duration == null ? "" : String(minutes);
 
                             const validDuration =
                               isValidExamDuration(duration);
@@ -531,7 +544,14 @@ export default function ExamModuleForm({
 
                                   <div className="grid grid-cols-2 gap-2">
 
-                                  <select
+                                    <label className="flex items-center gap-1">
+                                      <input
+                                        type="number"
+                                        inputMode="numeric"
+                                        min={0}
+                                        max={4}
+                                        step={1}
+                                        placeholder="-"
                                         aria-label={`Exam hours for ${label}`}
                                         aria-invalid={
                                           module.hasExam &&
@@ -544,37 +564,32 @@ export default function ExamModuleForm({
                                             : undefined
                                         }
                                         disabled={fieldsDisabled}
-                                        value={hours}
+                                        value={hoursText}
                                         onChange={event =>
                                           onChange(
                                             module.moduleId,
                                             {
                                               examDurationMinutes:
-                                                toTotalMinutes(
-                                                  Number(
-                                                    event.target.value
-                                                  ),
-                                                  minutes
+                                                typedDuration(
+                                                  event.target.value,
+                                                  minutesText
                                                 ),
                                             }
                                           )
                                         }
                                         className={inputClass}
-                                      >
+                                      />
+                                      <span className="text-xs text-slate-500">h</span>
+                                    </label>
 
-                                        {HOUR_OPTIONS.map(hour => (
-                                          <option
-                                            key={hour}
-                                            value={hour}
-                                          >
-                                            {hour} h
-                                          </option>
-                                        ))}
-
-                                      </select>
-
-
-                                  <select
+                                    <label className="flex items-center gap-1">
+                                      <input
+                                        type="number"
+                                        inputMode="numeric"
+                                        min={0}
+                                        max={59}
+                                        step={1}
+                                        placeholder="-"
                                         aria-label={`Exam minutes for ${label}`}
                                         aria-invalid={
                                           module.hasExam &&
@@ -587,35 +602,23 @@ export default function ExamModuleForm({
                                             : undefined
                                         }
                                         disabled={fieldsDisabled}
-                                        value={minutes}
+                                        value={minutesText}
                                         onChange={event =>
                                           onChange(
                                             module.moduleId,
                                             {
                                               examDurationMinutes:
-                                                toTotalMinutes(
-                                                  hours,
-                                                  Number(
-                                                    event.target.value
-                                                  )
+                                                typedDuration(
+                                                  hoursText,
+                                                  event.target.value
                                                 ),
                                             }
                                           )
                                         }
                                         className={inputClass}
-                                      >
-
-                                        {MINUTE_OPTIONS.map(minute => (
-                                          <option
-                                            key={minute}
-                                            value={minute}
-                                          >
-                                            {minute} min
-                                          </option>
-                                        ))}
-
-                                      </select>
-
+                                      />
+                                      <span className="text-xs text-slate-500">min</span>
+                                    </label>
 
                                   </div>
 
@@ -627,10 +630,10 @@ export default function ExamModuleForm({
                                         role="alert"
                                         className="mt-2 text-xs text-red-700"
                                       >
-                                        Duration must be between
+                                        Enter a duration between
                                         30 minutes and 4 hours
-                                        30 minutes, in 30-minute
-                                        intervals.
+                                        30 minutes (for example
+                                        0 h 45 min).
                                       </p>
                                     )}
 

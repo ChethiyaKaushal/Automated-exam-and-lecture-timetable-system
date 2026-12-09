@@ -57,8 +57,15 @@ test("rejects duration above maximum", () => {
 });
 
 // Test 10
-test("rejects duration outside 30-minute intervals", () => {
-  assert.equal(isValidExamDuration(135), false);
+test("accepts durations outside 30-minute intervals", () => {
+  assert.equal(isValidExamDuration(45), true);
+  assert.equal(isValidExamDuration(135), true);
+});
+
+// Test 10b
+test("rejects an empty duration", () => {
+  assert.equal(isValidExamDuration(null), false);
+  assert.equal(isValidExamDuration(undefined), false);
 });
 
 // Test 11
@@ -80,8 +87,8 @@ test("formats exam duration correctly", () => {
 });
 
 // Test 14
-test("accepts every supported 30-minute duration", () => {
-  for (let duration = 30; duration <= 270; duration += 30) {
+test("accepts every whole-minute duration from 30 to 270", () => {
+  for (let duration = 30; duration <= 270; duration += 1) {
     assert.equal(isValidExamDuration(duration), true);
   }
 });

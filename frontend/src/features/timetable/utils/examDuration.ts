@@ -1,8 +1,8 @@
 export const MIN_EXAM_DURATION = 30;
 export const MAX_EXAM_DURATION = 270;
 
-export const HOUR_OPTIONS = [0, 1, 2, 3, 4];
-export const MINUTE_OPTIONS = [0, 30];
+// A module gets this duration when it is marked as having an exam.
+export const DEFAULT_EXAM_DURATION = 180;
 
 // Convert total minutes into hours and minutes
 export function splitDuration(totalMinutes: number) {
@@ -20,15 +20,16 @@ export function toTotalMinutes(
   return hours * 60 + minutes;
 }
 
-// Validate exam duration
+// Validate exam duration: any whole number of minutes from 30 minutes to 4 hours 30 minutes
+// (for example 45 minutes). The scheduler books whole 30-minute slots, rounding up.
 export function isValidExamDuration(
-  totalMinutes: number
+  totalMinutes: number | null | undefined
 ): boolean {
   return (
+    typeof totalMinutes === "number" &&
     Number.isInteger(totalMinutes) &&
     totalMinutes >= MIN_EXAM_DURATION &&
-    totalMinutes <= MAX_EXAM_DURATION &&
-    totalMinutes % 30 === 0
+    totalMinutes <= MAX_EXAM_DURATION
   );
 }
 

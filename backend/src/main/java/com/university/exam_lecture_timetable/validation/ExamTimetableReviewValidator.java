@@ -121,11 +121,10 @@ public class ExamTimetableReviewValidator {
             end = LocalTime.parse(next.endTime());
             ids.add(next.timeslotId());
             long minutes = Duration.between(start, end).toMinutes();
-            if (minutes == duration) {
+            // A duration that is not a whole number of slots (e.g. 45 minutes) books the next whole slot,
+            // as the Java scheduler and the solver do.
+            if (minutes >= duration) {
                 return new Window(day, start, end, List.copyOf(ids));
-            }
-            if (minutes > duration) {
-                break;
             }
         }
         return null;
