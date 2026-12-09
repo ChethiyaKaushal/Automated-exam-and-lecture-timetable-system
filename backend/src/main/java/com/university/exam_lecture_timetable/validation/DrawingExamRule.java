@@ -12,12 +12,10 @@ public final class DrawingExamRule {
     private DrawingExamRule() {}
 
     public static List<Assignment> assignments(ExamSchedulingInput input) {
-        boolean hasDrawing = input.exams().stream().anyMatch(DrawingExamRule::isDrawing);
-        if (!hasDrawing) {
-            return List.of();
-        }
+        // This fixed four-group layout only applies when ME1201 C-23 is stored as four group exams.
+        // Real data has one ME1201 exam that the solver splits into parts itself, so the rule is skipped.
         if (input.exams().stream().filter(DrawingExamRule::isDrawing).count() != 4) {
-            throw new ExamTimetableReviewException("ME1201 C-23 requires exactly four Engineering Drawing exam groups.");
+            return List.of();
         }
 
         return List.of(

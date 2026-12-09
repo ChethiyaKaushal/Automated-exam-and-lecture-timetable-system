@@ -296,7 +296,8 @@ public class ExamTimetableDraftService {
     }
 
     static String roomLabel(Exam exam, int index) {
-        if ("ME1201".equals(exam.moduleCode()) && "C-23".equals(exam.curriculum())) {
+        if ("ME1201".equals(exam.moduleCode()) && "C-23".equals(exam.curriculum())
+                && exam.moduleName().startsWith("Engineering Drawing (Group ") && exam.moduleName().endsWith(")")) {
             return exam.moduleName().substring("Engineering Drawing (Group ".length(), exam.moduleName().length() - 1);
         }
         if (index >= 52) {

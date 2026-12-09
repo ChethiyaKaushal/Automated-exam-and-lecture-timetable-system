@@ -1,12 +1,10 @@
 "use client";
-"use client";
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { errorMessages } from "@/features/timetable/api";
 import { ExamTimetableSheet } from "@/features/timetable/components/ExamTimetableSheet";
-import ExamAvailabilityCalendar from "@/features/timetable/components/ExamAvailabilityCalendar";
 import type { TimetableTarget } from "@/features/timetable/components/useTimetableDrag";
 import { examApi, rejectedReview, restorePreview, storePreview } from "@/features/timetable/examApi";
 import type { Assignment, DraftVersion, ExamPeriod, ExamSetup, Preview, ReviewIssue, ScheduledExam } from "@/features/timetable/types";
@@ -157,12 +155,16 @@ function PeriodDashboard({ period, draftId }: { period: ExamPeriod; draftId?: nu
       setNotice(second ? "These exams already start at the same time." : "This exam is already at that time.");
       return;
     }
-    // Let the validator choose suitable rooms at the new time for each edited exam.
-    const assignments = preview.assignments.map(item => {
-      if (item === first) return { requirementId: source, startTimeslotId: nextStart };
-      if (item === second) return { requirementId: item.requirementId, startTimeslotId: first.startTimeslotId };
-      return item;
-    });
+    // Let the validator choose suitable rooms at the new time for each edited exam. A split drawing exam is
+    // sent with one start only (all its parts are replaced); the review places its second part that day.
+    const moved = new Map<number, number | null>([[source, nextStart]]);
+    if (second) moved.set(second.requirementId, first.startTimeslotId);
+    const assignments: Assignment[] = [];
+    for (const item of preview.assignments) {
+      if (!moved.has(item.requirementId)) assignments.push(item);
+      else if (!assignments.some(done => done.requirementId === item.requirementId && moved.has(done.requirementId)))
+        assignments.push({ requirementId: item.requirementId, startTimeslotId: moved.get(item.requirementId) ?? null });
+    }
     void action(() => checkEdit(assignments));
   }
 
@@ -183,9 +185,10 @@ function PeriodDashboard({ period, draftId }: { period: ExamPeriod; draftId?: nu
   }
 
   const labels = new Map(preview?.review.exams.map(exam => [exam.requirementId, `${exam.moduleCode} · ${exam.moduleName}${exam.curriculum ? ` (${exam.curriculum})` : ""}`]));
-  const options = preview?.assignments.map(item => ({
-    ...item, label: labels.get(item.requirementId) ?? `Unscheduled exam #${item.requirementId}`,
-  })) ?? [];
+  // One option per exam: both parts of a split drawing exam move together.
+  const options = preview?.assignments
+    .filter((item, index, all) => all.findIndex(other => other.requirementId === item.requirementId) === index)
+    .map(item => ({ ...item, label: labels.get(item.requirementId) ?? `Unscheduled exam #${item.requirementId}` })) ?? [];
   const selected = options.find(item => item.requirementId === Number(examId));
   const requiresReview = preview?.review.studentMembershipsComplete === false;
 
@@ -206,17 +209,6 @@ function PeriodDashboard({ period, draftId }: { period: ExamPeriod; draftId?: nu
       </div>
       {!preview && !errors.length && <p className="text-sm text-slate-600">There is no draft for this period yet. Generate one from Timetable Setup.</p>}
     </section>}
-{setup && (
-  <ExamAvailabilityCalendar
-    slots={setup.slots}
-    exams={preview?.review.exams ?? []}
-    alternativeDraftIds={
-      preview ? setup.drafts.map(draft => draft.id) : []
-    }
-  />
-)}
-
-
     {setup && preview && <>
       <section className={panel}>
         <h2 className="text-lg font-bold text-[#4b2a0a]">Edit exam times</h2>
@@ -269,6 +261,10 @@ function issueMessage(issue: ReviewIssue, exams: ScheduledExam[]) {
       return exam + " won’t fit at that start time. Choose an earlier time or another day so the full exam fits before the break or closing time.";
     case "STUDENT_OR_GROUP_CLASH":
       return labels.length === 2 ? "Some students need to sit both " + labels.join(" and ") + ". Choose times that don’t overlap." : issue.description;
+    case "PROPER_SAME_DAY":
+      return labels.length === 2 ? "Students take both " + labels.join(" and ") + " as proper modules, so they must be on different days." : issue.description;
+    case "ADJACENT_DAYS":
+      return labels.length === 2 ? labels.join(" and ") + " share proper students and are on consecutive days. Consider leaving a day between them." : issue.description;
     case "SAME_DAY_WORKLOAD":
       return labels.length === 2 ? "Some students have both " + labels.join(" and ") + " on the same day. Consider moving one to another day." : issue.description;
     case "VENUES_UNAVAILABLE":

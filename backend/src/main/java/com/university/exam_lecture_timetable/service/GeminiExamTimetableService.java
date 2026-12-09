@@ -90,14 +90,15 @@ public class GeminiExamTimetableService {
         }
 
         var loaded = inputs.loadDraft(periodId);
+        var rules = inputs.loadSolverInput(periodId);
         String prompt = prompts.build(loaded.input(), loaded.membershipComplete());
         JsonNode proposal = readProposal(prompt);
-        var review = GeminiExamTimetableValidator.review(loaded, proposal);
+        var review = GeminiExamTimetableValidator.review(loaded, rules, proposal);
         if (!review.valid()) {
             var errors = review.issues().stream().filter(issue -> "ERROR".equals(issue.severity())).toList();
             log.warn("Gemini proposal had {} validation errors. Requesting one revision.", errors.size());
             JsonNode revision = readProposal(prompts.revise(prompt, proposal, errors));
-            review = GeminiExamTimetableValidator.review(loaded, revision);
+            review = GeminiExamTimetableValidator.review(loaded, rules, revision);
         }
         return GeminiExamTimetableValidator.toDraft(loaded, review);
     }

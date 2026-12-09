@@ -1,6 +1,8 @@
 package com.university.exam_lecture_timetable.service;
 
 import com.university.exam_lecture_timetable.Mapper.ExamTimetableMapper;
+import com.university.exam_lecture_timetable.Mapper.SavedTimetableViewMapper;
+import com.university.exam_lecture_timetable.Mapper.SolverTimetableMapper;
 import com.university.exam_lecture_timetable.dto.request.StartAssignment;
 import com.university.exam_lecture_timetable.dto.response.ExamTimetableResponses.DraftOption;
 import com.university.exam_lecture_timetable.dto.response.ExamTimetableResponses.ExamOption;
@@ -15,7 +17,6 @@ import com.university.exam_lecture_timetable.entity.AppUserEntity;
 import com.university.exam_lecture_timetable.entity.AuditLogEntity;
 import com.university.exam_lecture_timetable.entity.CalendarPeriodEntity;
 import com.university.exam_lecture_timetable.entity.EventRequirementEntity;
-import com.university.exam_lecture_timetable.entity.EventSlotEntity;
 import com.university.exam_lecture_timetable.entity.ExamRequirementEntity;
 import com.university.exam_lecture_timetable.entity.ModuleEntity;
 import com.university.exam_lecture_timetable.entity.RequirementType;
@@ -189,15 +190,21 @@ public class AdminExamTimetableService {
                 .filter(t -> t.getDepartment() == null && t.getTimetableType() == RequirementType.EXAM
                         && t.getStatus() == TimetableStatus.DRAFT)
                 .orElseThrow(() -> new ExamTimetableReviewException("Draft not found for this exam period."));
-        var assignments = timetable.getEvents().stream().map(event -> {
-            var first = event.getEventSlots().stream().map(EventSlotEntity::getTimeslot)
-                    .min(Comparator.comparing(TimeslotEntity::getDate).thenComparing(TimeslotEntity::getStartTime));
-            var venueIds = event.getAllocations().stream().map(allocation -> allocation.getVenue().getVenueId())
-                    .sorted().toList();
-            return new StartAssignment(event.getRequirement().getRequirementId(),
-                    first.map(TimeslotEntity::getTimeslotId).orElse(null), venueIds.isEmpty() ? null : venueIds);
-        }).toList();
-        return new Preview(assignments, reviews.review(periodId, assignments));
+        // The saved parts with their exact seats per venue and group: a later manual edit is checked
+        // against the draft as saved.
+        var parts = SolverTimetableMapper.toAssignments(timetable.getEvents());
+        var assignments = parts.stream().map(part -> new StartAssignment(
+                part.requirementId(), part.startTimeslotId(), null, part.partNumber(),
+                part.venues().isEmpty() ? null : part.venues().stream()
+                        .map(venue -> new StartAssignment.VenueSeats(venue.venueId(), venue.allocatedCount(),
+                                venue.groups().stream()
+                                        .map(group -> new StartAssignment.GroupSeats(group.groupId(), group.allocatedCount()))
+                                        .toList()))
+                        .toList())).toList();
+        // Opening a draft shows it exactly as saved. Rules are checked only for manual edits (review/save);
+        // here only the "exams close together" notes are added.
+        var exams = SavedTimetableViewMapper.toScheduledExams(timetable.getEvents());
+        return new Preview(assignments, reviews.savedTimetable(periodId, exams));
     }
 
     @Transactional
