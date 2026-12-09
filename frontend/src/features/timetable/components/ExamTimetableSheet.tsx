@@ -107,7 +107,7 @@ export function ExamTimetableSheet({
                 const startSlotId = slotByStart.get(exam.date + " " + exam.startTime);
                 const timeRange = timeLabel(exam.startTime) + " – " + timeLabel(exam.endTime);
                 const id = exam.requirementId;
-                return <tr key={id} data-swap-with={id} className={highlight("swap", id)}>
+                return <tr key={id + "-" + (exam.part ?? 0)} data-swap-with={id} className={highlight("swap", id)}>
                   {sessionIndex === 0 && index === 0 && <th scope="rowgroup" rowSpan={dateRows} className={cell + " bg-[#fbf7ee] text-center font-normal tabular-nums"}>{dateLabel(date)}</th>}
                   {index === 0 && <td rowSpan={session.length} data-move-to={startSlotId} className={cell + " text-center tabular-nums" + highlight("move", startSlotId)}>
                     {startSlotId === undefined ? timeRange : <button type="button" className="w-full rounded-sm py-1 enabled:hover:underline"
@@ -130,7 +130,8 @@ export function ExamTimetableSheet({
                       </li>)}
                     </ul>
                   </td>
-                  <td className={cell + " break-words"}>{exam.moduleName}{exam.curriculum && " (" + exam.curriculum + ")"}</td>
+                  <td className={cell + " break-words"}>{exam.moduleName}{exam.curriculum && " (" + exam.curriculum + ")"}
+                    {exam.part != null && <span className="ml-1 text-xs font-semibold text-[#916528]">· Part {exam.part}</span>}</td>
                 </tr>;
               }))}
             </tbody>;

@@ -1,5 +1,6 @@
 package com.university.exam_lecture_timetable.validation;
 
+import com.university.exam_lecture_timetable.dto.solver.SolverInput;
 import com.university.exam_lecture_timetable.dto.request.StartAssignment;
 import com.university.exam_lecture_timetable.dto.response.ExamTimetableDraft.Draft;
 import com.university.exam_lecture_timetable.dto.response.ExamTimetableResponses.Review;
@@ -13,7 +14,7 @@ public final class GeminiExamTimetableValidator {
 
     private GeminiExamTimetableValidator() {}
 
-    public static Review review(DraftInput loaded, JsonNode proposal) {
+    public static Review review(DraftInput loaded, SolverInput rules, JsonNode proposal) {
         JsonNode entries = proposal.path("exams");
         String status = proposal.path("status").asText("");
         if ("UNSCHEDULED".equals(status) && entries.isArray() && entries.isEmpty()) {
@@ -38,7 +39,7 @@ public final class GeminiExamTimetableValidator {
                     positiveId(entry.path("startTimeslotId")), List.copyOf(venues)));
         }
 
-        return ExamTimetableReviewValidator.review(loaded, assignments);
+        return ExamTimetableReviewValidator.review(rules, assignments);
     }
 
     public static Draft toDraft(DraftInput loaded, Review review) {

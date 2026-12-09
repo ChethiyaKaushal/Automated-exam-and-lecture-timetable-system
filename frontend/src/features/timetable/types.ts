@@ -39,7 +39,19 @@ export type ExamPeriod = {
 
 export type Timeslot = { id: number; date: string; time: string };
 export type DraftVersion = { id: number; version: number };
-export type Assignment = { requirementId: number; startTimeslotId: number | null; venueIds?: number[] };
+export type VenueSeats = {
+  venueId: number;
+  allocatedCount: number;
+  groups?: { groupId: number; allocatedCount: number }[];
+};
+/** part: 1 or 2 for the morning / evening part of a split drawing exam; venues: the saved seats per venue. */
+export type Assignment = {
+  requirementId: number;
+  startTimeslotId: number | null;
+  venueIds?: number[];
+  part?: number | null;
+  venues?: VenueSeats[];
+};
 export type ExamSetup = {
   period: ExamPeriod;
   exams: { moduleId: number; enabled: boolean; durationMinutes: number; semester: string }[];
@@ -58,6 +70,8 @@ export type ScheduledExam = {
   startTime: string;
   endTime: string;
   venues: { venueId: number; venueName: string; allocatedCount: number; examCapacity: number }[];
+  /** 1 or 2 for a split drawing exam (studentCount is then that part's students), else null. */
+  part?: number | null;
 };
 
 export type ReviewIssue = {
