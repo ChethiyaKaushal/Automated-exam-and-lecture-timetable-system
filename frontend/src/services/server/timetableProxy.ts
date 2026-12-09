@@ -127,6 +127,14 @@ async function proxyTimetable(path: string, request?: Request, timeoutMs?: numbe
 export function proxyVenues(path: string, request: Request) {
   return proxyTimetable(`/api/admin/venues${path}`, request);
 }
+export function proxyHolidays(request: Request) {
+  const query = new URL(request.url).search;
+
+  return proxyTimetable(
+    `/api/admin/holidays${query}`,
+    request
+  );
+}
 
 export function proxySetup(path: string, request?: Request) {
   return proxyTimetable(`${setupPath}/${path}`, request);

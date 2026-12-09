@@ -69,3 +69,63 @@ export const venueApi = {
       signal
     ),
 };
+
+export type VenueDayEvent = {
+  eventId: number;
+  eventType: string;
+  moduleCode: string;
+  moduleName: string;
+  timetableId: number;
+  version: number;
+  timetableStatus: string;
+};
+
+export type VenueDaySlot = {
+  slotId: number;
+  start: string;
+  end: string;
+  status: "AVAILABLE" | "BLOCKED" | "BOOKED";
+  events: VenueDayEvent[];
+};
+
+export type VenueDay = {
+  date: string;
+  holiday: string | null;
+  slots: VenueDaySlot[];
+};
+
+export type VenueHoliday = {
+  date: string;
+  name: string;
+};
+
+export const venueDayApi = {
+  day: (venueId: number, date: string, signal?: AbortSignal) =>
+    getData<VenueDay>(
+      `/${venueId}/day?date=${date}`,
+      signal
+    ),
+
+  dates: (from: string, to: string, signal?: AbortSignal) =>
+    getData<string[]>(
+      `/dates?from=${from}&to=${to}`,
+      signal
+    ),
+
+  holidays: async (
+    from: string,
+    to: string,
+    signal?: AbortSignal
+  ): Promise<VenueHoliday[]> => {
+    const response = await fetch(
+      `/api/holidays?from=${from}&to=${to}`,
+      { cache: "no-store", signal }
+    );
+
+    if (!response.ok) {
+      throw new Error("Failed to load holidays.");
+    }
+
+    return response.json();
+  },
+};
