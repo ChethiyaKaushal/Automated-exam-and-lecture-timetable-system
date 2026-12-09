@@ -22,7 +22,8 @@ export type ExamVenueType =
 
 export type ExamModuleRow = Module & {
   hasExam: boolean;
-  examDurationMinutes: number;
+  // Empty until the module is marked as having an exam.
+  examDurationMinutes: number | null;
   examGapDays?: number | null;
   requiredVenueType?: ExamVenueType | null;
 };
