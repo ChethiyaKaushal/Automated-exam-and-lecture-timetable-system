@@ -91,6 +91,22 @@ public class SolverTimetablePersistenceService {
             Set<Long> groupIds
     ) {}
 
+    /**
+     * Checks a solver output against the database without saving anything: the same checks as save().
+     * An empty list means the output could be saved as it is.
+     */
+    @Transactional(readOnly = true)
+    public List<String> check(long periodId, SolverOutput output) {
+        if (output == null) {
+            throw new ExamTimetableReviewException("Send the solver output to check.");
+        }
+        var period = em.find(CalendarPeriodEntity.class, periodId);
+        if (period == null || !"EXAM".equalsIgnoreCase(period.getPeriodType())) {
+            throw new ExamTimetableReviewException("Select a valid exam period.");
+        }
+        return check(output, load(period, output));
+    }
+
     @Transactional
     public SaveResult save(long periodId, SolverOutput output, String username) {
         if (output == null) {

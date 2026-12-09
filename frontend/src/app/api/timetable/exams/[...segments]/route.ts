@@ -18,6 +18,11 @@ export async function GET(request: Request, { params }: Context) {
 export async function POST(request: Request, { params }: Context) {
   const { segments } = await params;
   const [periodId, action, solverAction] = segments;
+  // Publish a saved draft: {periodId}/drafts/{timetableId}/publish
+  if (segments.length === 4 && positiveId(periodId) && action === "drafts" && positiveId(solverAction)
+      && segments[3] === "publish") {
+    return proxyExams(segments.join("/"), request);
+  }
   if (segments.length === 3 && positiveId(periodId) && action === "solver-drafts" && solverAction === "generate") {
     const solver = new URL(request.url).searchParams.get("solver") ?? "gurobi";
     if (!solvers.includes(solver)) {

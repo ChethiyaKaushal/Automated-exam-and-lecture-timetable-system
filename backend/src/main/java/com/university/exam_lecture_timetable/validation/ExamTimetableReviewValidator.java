@@ -89,7 +89,7 @@ public class ExamTimetableReviewValidator {
         return closeExams(inputs.loadSolverInput(periodId), exams);
     }
 
-    static Review closeExams(SolverInput input, List<ScheduledExam> exams) {
+    public static Review closeExams(SolverInput input, List<ScheduledExam> exams) {
         Map<Long, ScheduledExam> firstPart = new HashMap<>();
         for (ScheduledExam exam : exams) {
             firstPart.merge(exam.requirementId(), exam,

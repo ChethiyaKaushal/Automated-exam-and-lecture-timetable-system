@@ -114,6 +114,15 @@ public class TimetableSetupValidator {
             }
         }
 
+        // Requirements may be saved again (the Result tab's "Edit requirements"), but not once a timetable
+        // of the period is saved: its exams would no longer match the requirements.
+        for (CalendarPeriodEntity period : selectedPeriods) {
+            if (requirements.hasSavedTimetable(period.getPeriodId())) {
+                throw new ConflictException("Period " + period.getPeriodId() + " already has a saved timetable."
+                        + " Create a new exam period to change its exam requirements.");
+            }
+        }
+
         Set<Long> seen = new HashSet<>();
 
         for (var input : request.modules()) {
@@ -138,8 +147,6 @@ public class TimetableSetupValidator {
             if (periodId == null) {
                 throw new BadRequestException("Missing period for module semester");
             }
-
-            ensureExamRequirementAbsent(periodId, moduleId);
         }
 
         validateSharedPapers(request, eligible, periodBySemester);
@@ -219,16 +226,6 @@ public class TimetableSetupValidator {
     private void verifySemestersExist(List<Long> semesterIds) {
         if (semesters.findAllById(semesterIds).size() != semesterIds.size()) {
             throw new BadRequestException("Unknown semester");
-        }
-    }
-
-    private void ensureExamRequirementAbsent(Long periodId, Long moduleId) {
-        boolean exists = requirements.findByPeriod_PeriodId(periodId).stream()
-                .anyMatch(r -> r.getModule().getModuleId().equals(moduleId)
-                        && r.getRequirementType() == RequirementType.EXAM);
-
-        if (exists) {
-            throw new ConflictException("Exam requirement already exists for module " + moduleId);
         }
     }
 }

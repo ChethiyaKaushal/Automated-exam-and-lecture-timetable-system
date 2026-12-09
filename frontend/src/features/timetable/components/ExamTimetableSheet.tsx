@@ -38,7 +38,7 @@ const cell = "border border-[#e8d7b8] px-2.5 py-2 align-middle";
 const slotButton = "rounded-md border border-[#d9c59f] bg-white px-2.5 py-2 text-sm text-[#4b2a0a] enabled:hover:bg-amber-50 disabled:opacity-60";
 
 export function ExamTimetableSheet({
-  exams, slots, selectedExam, busy, onDrop, onPick,
+  exams, slots, selectedExam, busy, onDrop, onPick, readOnly = false,
 }: {
   exams: ScheduledExam[];
   slots: Timeslot[];
@@ -46,6 +46,8 @@ export function ExamTimetableSheet({
   busy: boolean;
   onDrop: (source: number, target: TimetableTarget) => void;
   onPick: (examId: number | null) => void;
+  // View only: no move panel, no drag, no buttons.
+  readOnly?: boolean;
 }) {
   const [moveDate, setMoveDate] = useState(slots[0]?.date ?? "");
   const dates = [...new Set(slots.map(slot => slot.date))];
@@ -68,7 +70,7 @@ export function ExamTimetableSheet({
   }
 
   return <section aria-label="Timetable" className="rounded-2xl border border-[#ebdcb9] bg-white p-4 sm:p-6">
-    {slots.length > 0 && <div className="mb-4 space-y-2 rounded-xl border border-[#ebdcb9] bg-[#fbf7ee] p-3">
+    {!readOnly && slots.length > 0 && <div className="mb-4 space-y-2 rounded-xl border border-[#ebdcb9] bg-[#fbf7ee] p-3">
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <label className="flex items-center gap-2 font-semibold text-[#4b2a0a]">Move to date
           <select className={slotButton} value={moveDate} disabled={busy || dragging} onChange={event => setMoveDate(event.target.value)}>
@@ -110,17 +112,17 @@ export function ExamTimetableSheet({
                 return <tr key={id + "-" + (exam.part ?? 0)} data-swap-with={id} className={highlight("swap", id)}>
                   {sessionIndex === 0 && index === 0 && <th scope="rowgroup" rowSpan={dateRows} className={cell + " bg-[#fbf7ee] text-center font-normal tabular-nums"}>{dateLabel(date)}</th>}
                   {index === 0 && <td rowSpan={session.length} data-move-to={startSlotId} className={cell + " text-center tabular-nums" + highlight("move", startSlotId)}>
-                    {startSlotId === undefined ? timeRange : <button type="button" className="w-full rounded-sm py-1 enabled:hover:underline"
+                    {startSlotId === undefined || readOnly ? timeRange : <button type="button" className="w-full rounded-sm py-1 enabled:hover:underline"
                       disabled={busy || selectedExam === null} onClick={() => moveTo(startSlotId)}>{timeRange}</button>}
                   </td>}
                   <th scope="row" className={cell + " text-center font-medium"}>
-                    <button type="button" {...bind(id)} disabled={busy} aria-pressed={selectedExam === id}
+                    {readOnly ? <span className="font-semibold text-[#4b2a0a]">{exam.moduleCode}</span> : <button type="button" {...bind(id)} disabled={busy} aria-pressed={selectedExam === id}
                       aria-label={exam.moduleCode + " " + exam.moduleName + (exam.curriculum ? " (" + exam.curriculum + ")" : "")}
                       className={"inline-flex min-h-10 w-full touch-none select-none items-center justify-center gap-1 rounded-md border px-2 py-1 font-semibold text-[#4b2a0a] disabled:opacity-60 "
                         + (dragging ? "cursor-grabbing " : "cursor-grab ")
                         + (selectedExam === id ? "border-[#916528] bg-amber-100" : "border-[#e8d7b8] bg-[#fbf7ee] hover:bg-amber-50")}>
                       <span aria-hidden="true">⋮⋮</span> {exam.moduleCode}
-                    </button>
+                    </button>}
                   </th>
                   <td className={cell + " text-center tabular-nums"}>{exam.studentCount}</td>
                   <td className="border border-[#e8d7b8] p-0">
