@@ -26,7 +26,8 @@ export type ExamModuleRow = Module & {
   examGapDays?: number | null;
   requiredVenueType?: ExamVenueType | null;
 };
-export type Engine = "gemini" | "java";
+export type SolverEngine = "gurobi" | "cp-sat";
+export type Engine = "gemini" | "java" | SolverEngine;
 
 export type ExamPeriod = {
   periodId: number;
@@ -74,3 +75,28 @@ export type Review = {
 
 export type Preview = { assignments: Assignment[]; review: Review };
 export type SavedDraft = { timetableId: number; version: number; review: Review };
+
+/** Result of the solver pipeline (DB -> ai-service -> saved draft). timetableId is null when nothing was saved. */
+export type GeneratedDraft = {
+  timetableId: number | null;
+  version: number | null;
+  problems: string[];
+  solverStatus: string | null;
+  solver: string | null;
+  explanation: string | null;
+  steps: string[];
+};
+
+export type SolverDraftAssignment = {
+  requirementId: number;
+  part: number | null;
+  studentCount: number;
+  date: string;
+  startTime: string;
+  endTime: string;
+  startTimeslotId: number;
+  timeslotIds: number[];
+  venues: { venueId: number; allocatedCount: number; groups: { groupId: number; allocatedCount: number }[] }[];
+};
+
+export type SolverDraft = { timetableId: number; version: number; status: string; assignments: SolverDraftAssignment[] };

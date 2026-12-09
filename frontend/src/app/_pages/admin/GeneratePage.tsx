@@ -10,12 +10,15 @@ import { api, errorMessages } from "@/features/timetable/api";
 
 import {
   examApi,
+  isSolverEngine,
+  rejectedGeneration,
   storePreview,
 } from "@/features/timetable/examApi";
 
 import type {
   AcademicYear,
   Engine,
+  GeneratedDraft,
   Module,
   Semester,
   ExamModuleRow,
@@ -103,7 +106,12 @@ export default function GeneratePage() {
     useState("");
 
   const [engine, setEngine] =
-    useState<Engine>("gemini");
+    useState<Engine>("gurobi");
+
+  // Last solver run (explanation, problems and the saved draft id)
+
+  const [generation, setGeneration] =
+    useState<GeneratedDraft | null>(null);
 
   const [requirementsSaved, setRequirementsSaved] =
     useState(false);
@@ -383,6 +391,7 @@ export default function GeneratePage() {
 
     setBusy(true);
     setError("");
+    setGeneration(null);
 
     try {
       // Step 1: Create calendar period
@@ -497,6 +506,45 @@ export default function GeneratePage() {
         setRequirementsSaved(true);
       }
 
+      const dashboard =
+        `/admin/exam-timetable?periodId=${id}`;
+
+      // Step 3 (solver): DB -> ai-service -> saved draft
+
+      if (isSolverEngine(engine)) {
+        setBusyMessage(
+          "The solver is building the timetable. This can take a few minutes."
+        );
+
+        try {
+          const result = await examApi.generate(
+            id,
+            engine
+          );
+
+          setGeneration(result);
+
+          if (result.timetableId !== null) {
+            router.push(
+              `${dashboard}&draftId=${result.timetableId}`
+            );
+          }
+        } catch (error) {
+          const rejected = rejectedGeneration(error);
+
+          if (!rejected) throw error;
+
+          setGeneration(rejected);
+          setErrors(
+            rejected.problems.length
+              ? rejected.problems
+              : ["The solver did not save a timetable."]
+          );
+        }
+
+        return;
+      }
+
       // Step 3: Generate timetable preview
 
       setBusyMessage(
@@ -513,9 +561,6 @@ export default function GeneratePage() {
       storePreview(id, preview);
 
       setPreviewReady(true);
-
-      const dashboard =
-        `/admin/exam-timetable?periodId=${id}`;
 
       // Step 4: Save a valid draft
 
@@ -1197,6 +1242,14 @@ export default function GeneratePage() {
               }
             >
 
+              <option value="gurobi">
+                Gurobi solver
+              </option>
+
+              <option value="cp-sat">
+                CP-SAT solver
+              </option>
+
               <option value="gemini">
                 Gemini
               </option>
@@ -1249,6 +1302,15 @@ export default function GeneratePage() {
 
             </button>
 
+            {generation?.timetableId != null && (
+              <Link
+                className="text-sm underline"
+                href={`/admin/exam-timetable?periodId=${periodId}&draftId=${generation.timetableId}`}
+              >
+                Open draft version {generation.version}
+              </Link>
+            )}
+
             {previewReady && (
               <Link
                 className="text-sm underline"
@@ -1259,6 +1321,19 @@ export default function GeneratePage() {
             )}
 
           </div>
+
+          {generation && (generation.explanation || generation.solverStatus) && (
+            <div className="rounded-xl border border-[#d9c59f] bg-[#fffaf0] p-4 text-sm">
+              <p className="font-semibold">
+                {generation.solver ?? "Solver"} result: {generation.solverStatus ?? "unknown"}
+              </p>
+              {generation.explanation && (
+                <p className="mt-2 whitespace-pre-line">
+                  {generation.explanation}
+                </p>
+              )}
+            </div>
+          )}
 
         </section>
       )}
