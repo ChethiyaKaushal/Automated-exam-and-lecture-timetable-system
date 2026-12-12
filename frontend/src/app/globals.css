@@ -28,4 +28,18 @@ body {
 
 
 button, a, input, select { outline-offset: 4px; }
+
+/* Draw our own arrow, so a dropdown looks the same on macOS (Safari, Chrome) and Windows.
+   Not in a @layer: padding-right has to win over the Tailwind p-* / px-* classes. */
+select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 1.625rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234b2a0a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+  background-size: 0.875rem;
+  text-overflow: ellipsis;
+}
+
 :root { --font-geist-sans: Arial, Helvetica, sans-serif; --font-geist-mono: Consolas, monospace; }
