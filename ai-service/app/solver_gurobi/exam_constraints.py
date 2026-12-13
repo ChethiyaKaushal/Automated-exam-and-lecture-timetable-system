@@ -105,15 +105,15 @@ def _add_gap_days(gm: GurobiModel, pair: ConflictPair, exams: dict[int, Exam]) -
 
 
 def _add_shared_start(gm: GurobiModel, requirement_ids: list[int]) -> None:
-    """H9: all exams of a shared group start in the same slot."""
-    members = [rid for rid in requirement_ids if rid in gm.ctx.exam_vars]
-    for other in members[1:]:
-        first = members[0]
-        starts = set(gm.ctx.exam_vars[first].parts[1].starts) | set(gm.ctx.exam_vars[other].parts[1].starts)
+    """H9: all exams of a shared group start in the same slot; with a split exam, its evening part."""
+    # (exam, last part): part 2 for the split exam, part 1 for every other exam.
+    members = [(rid, max(gm.ctx.exam_vars[rid].parts)) for rid in requirement_ids if rid in gm.ctx.exam_vars]
+    for other, q in members[1:]:
+        first, p = members[0]
+        starts = set(gm.ctx.exam_vars[first].parts[p].starts) | set(gm.ctx.exam_vars[other].parts[q].starts)
         for s in starts:
             # A start one member cannot use counts as 0.
-            gm.model.addConstr(gm.x.get((first, 1, s), 0) == gm.x.get((other, 1, s), 0))
-
+            gm.model.addConstr(gm.x.get((first, p, s), 0) == gm.x.get((other, q, s), 0))
 
 # ---------- Soft rules ----------
 

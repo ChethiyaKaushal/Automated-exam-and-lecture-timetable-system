@@ -35,6 +35,7 @@ from app.solver_gurobi.build import PRIORITY, build_timetable_model, set_level_t
 from app.solver_gurobi.model import create_env, prepare_context  # noqa: E402
 from app.solver_gurobi.solve import stage_time_limits  # noqa: E402
 from app.solver_gurobi.venue_constraints import _venues_needed  # noqa: E402
+from app.workflow.tools import check_timetable  # noqa: E402
 
 SOLVED = (SolveStatus.OPTIMAL, SolveStatus.FEASIBLE)
 
@@ -161,6 +162,18 @@ def test_split_drawing_exam_gives_two_parts():
     assert (part2.requirement_id, part2.part, part2.student_count) == (1, 2, 256)
     assert part1.date == part2.date
     assert part1.end_time <= part2.start_time
+
+@pytest.mark.parametrize("solver", [solve, solve_gurobi])
+def test_small_exam_of_a_shared_paper_sits_with_the_evening_part(solver):
+        data = ec.split_paper(34)  # 256 + 34 = 290 seats
+        output = valid(solver(data, 10))
+
+        assert output.status in SOLVED
+        parts = {(a.requirement_id, a.part): a for a in output.assignments}
+        assert {key: a.student_count for key, a in parts.items()} == {(1, 1): 290, (1, 2): 256, (2, 1): 34}
+        assert parts[2, 1].start_timeslot_id == parts[1, 2].start_timeslot_id
+        assert {v.venue_id for a in output.assignments for v in a.venues} == {1, 2}
+        assert check_timetable(data, output) == []
 
 
 def test_prepare_context_runs_once_per_solve(monkeypatch):

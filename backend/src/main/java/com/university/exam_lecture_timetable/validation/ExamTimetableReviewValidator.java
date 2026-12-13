@@ -325,16 +325,21 @@ public class ExamTimetableReviewValidator {
             for (var group : input.sharedExamGroups()) {
                 Set<Long> starts = new LinkedHashSet<>();
                 List<Long> members = new ArrayList<>();
+                boolean split = false;
                 for (Long id : group.requirementIds()) {
                     var parts = placed.get(id);
                     if (parts != null) {
-                        starts.add(parts.getFirst().window().slotIds().getFirst());
+                        // The last part: part 2 of a split exam, the whole exam otherwise.
+                        starts.add(parts.getLast().window().slotIds().getFirst());
                         members.add(id);
+                        split |= parts.size() > 1;
                     }
                 }
                 if (starts.size() > 1) {
                     error("SHARED_EXAM_START", "The shared paper " + members.stream().map(exams::get)
-                            .map(Check::label).toList() + " must start at the same time.",
+                                    .map(Check::label).toList() + (split
+                                    ? " must start together with the afternoon part (part 2) of its split drawing exam."
+                                    : " must start at the same time."),
                             members.toArray(Long[]::new));
                 }
             }

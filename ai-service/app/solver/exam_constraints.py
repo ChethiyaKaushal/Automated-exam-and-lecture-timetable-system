@@ -103,13 +103,14 @@ def _diagnostic(
         code: DiagnosticCode,
         exam: Exam,
         message: str,
-        details: dict | None = None
+        details: dict | None = None,
+        requirement_ids: list[int] | None = None
 ) -> Diagnostic:
     return Diagnostic(
         code=code,
         source=DiagnosticSource.PRECHECK,
         message=message,
-        requirement_ids=[exam.requirement_id],
+        requirement_ids=requirement_ids or [exam.requirement_id],
         details=details or {},
     )
 
@@ -117,7 +118,7 @@ def _diagnostic(
 def precheck_exams(ctx: SolverContext) -> list[Diagnostic]:
     """Checks exams before scheduling and returns one diagnostic per invalid exam."""
     data = ctx.data
-    shared = {rid for group in data.shared_exam_groups for rid in group.requirement_ids}
+    group_of = {rid: group.requirement_ids for group in data.shared_exam_groups for rid in group.requirement_ids}
     longest = max(len(session) for session in ctx.sessions) * SLOT_MINUTES
     diagnostics = []
     for exam in data.exams:
@@ -131,25 +132,42 @@ def precheck_exams(ctx: SolverContext) -> list[Diagnostic]:
             continue
         if not is_split_exam(exam, data):
             continue
+        # A shared paper is scheduled as a whole or not at all, so a failure names the whole group.
+        group = list(group_of.get(exam.requirement_id, [exam.requirement_id]))
+        if any(exam.requirement_id in diagnostic.requirement_ids for diagnostic in diagnostics):
+            continue  # already reported with its group
+        others = [other for other in data.exams if other.requirement_id in group and other is not exam]
         capacity = _fixed_capacity(exam, data)
+        # The other exams of the paper sit with the evening part, in the same drawing offices.
+        evening = exam.student_count - capacity
+        joining = sum(other.student_count for other in others
+                      if other.required_venue_type == VenueType.DRAWING_OFFICE)
         if exam.student_count > 2 * capacity:
             diagnostics.append(_diagnostic(
                 DiagnosticCode.FIXED_ASSIGNMENT_INVALID, exam,
                 f"{code} has {exam.student_count} students but its drawing offices seat only {capacity}, "
                 f"so even a morning and an evening part ({2 * capacity} seats) are not enough.",
-                {"students": exam.student_count, "capacity": capacity},
+                {"students": exam.student_count, "capacity": capacity}, group,
             ))
-        elif exam.requirement_id in shared:
+        elif any(is_split_exam(other, data) for other in others):
             diagnostics.append(_diagnostic(
                 DiagnosticCode.CONFLICTING_RULES, exam,
-                f"{code} must be split into a morning and an evening part, "
-                f"which is not supported for an exam in a shared exam group.",
+                f"{code} shares its paper with another exam that must also be split into a morning and an "
+                f"evening part. Only one exam of a shared paper can be split.", None, group,
+            ))
+        elif evening + joining > capacity:
+            names = ", ".join(other.module_code for other in others)
+            diagnostics.append(_diagnostic(
+                DiagnosticCode.FIXED_ASSIGNMENT_INVALID, exam,
+                f"{code} shares its paper with {names}, so they sit with its evening part. That needs "
+                f"{evening + joining} seats ({evening} + {joining}) but the drawing offices seat only {capacity}.",
+                {"students": evening + joining, "capacity": capacity}, group,
             ))
         elif not _split_days(exam, ctx):
             diagnostics.append(_diagnostic(
                 DiagnosticCode.NO_VALID_START, exam,
                 f"{code} must be split into a morning and an evening part, "
-                f"but no date has two sessions long enough.",
+                f"but no date has two sessions long enough.", None, group,
             ))
     return diagnostics
 
@@ -275,12 +293,12 @@ def _add_gap_days(ctx: SolverContext, pair: ConflictPair, exams: dict[int, Exam]
 
 
 def _add_shared_start(ctx: SolverContext, group: SharedExamGroup) -> None:
-    """H9: all exams of a shared group start in the same slot."""
-    # Split exams in a group are reported by the precheck and have no variables.
+    """H9: all exams of a shared group start in the same slot; with a split exam, its evening part."""
     members = [ctx.exam_vars[rid] for rid in group.requirement_ids if rid in ctx.exam_vars]
-    for member in members[1:]:
-        ctx.model.add(member.parts[1].start_index == members[0].parts[1].start_index)
-
+    # The last part: 2 for the split exam, 1 for every other exam.
+    last_parts = [member.parts[max(member.parts)] for member in members]
+    for part in last_parts[1:]:
+        ctx.model.add(part.start_index == last_parts[0].start_index)
 
 def _add_adjacent_day_penalty(ctx: SolverContext, first: int, second: int, weight: int) -> None:
     """S-a: penalise a proper + proper pair on adjacent calendar days (a free day between is preferred)."""

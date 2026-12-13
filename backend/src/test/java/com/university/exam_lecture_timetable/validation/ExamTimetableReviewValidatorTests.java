@@ -233,6 +233,24 @@ class ExamTimetableReviewValidatorTests {
     }
 
     @Test
+    void aSharedPaperStartsWithTheAfternoonPartOfItsSplitExam() {
+        var big = exam(1, 546, VenueType.DRAWING_OFFICE, 0);
+        var group = List.of(new SharedExamGroup(List.of(1L, 2L)));
+        var input = input(List.of(big, exam(2, 34, VenueType.DRAWING_OFFICE, 0)), List.of(DO1, DO2), List.of(), group);
+
+        Review together = ExamTimetableReviewValidator.review(input, List.of(at(1, morning(0)), at(2, afternoon(0))));
+        assertTrue(together.valid(), together.issues().toString());
+
+        Review otherDay = ExamTimetableReviewValidator.review(input, List.of(at(1, morning(0)), at(2, afternoon(1))));
+        assertEquals(List.of("SHARED_EXAM_START"), errors(otherDay));
+
+        // 256 + 35 students do not fit the 290 seats of the afternoon.
+        var full = input(List.of(big, exam(2, 35, VenueType.DRAWING_OFFICE, 0)), List.of(DO1, DO2), List.of(), group);
+        Review noRoom = ExamTimetableReviewValidator.review(full, List.of(at(1, morning(0)), at(2, afternoon(0))));
+        assertEquals(List.of("VENUES_UNAVAILABLE"), errors(noRoom));
+    }
+
+    @Test
     void startsMustFitOneSessionAndEveryExamOnce() {
         var input = input(List.of(exam(1, 40), exam(2, 30)), List.of(HALL_A, HALL_B), List.of());
 
