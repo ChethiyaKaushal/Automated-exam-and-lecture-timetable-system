@@ -25,7 +25,7 @@ class Settings:
 
 def load_settings() -> Settings:
     return Settings(
-        solver_time_limit_seconds=float(os.environ.get("SOLVER_TIME_LIMIT_SECONDS", "60")),
+        solver_time_limit_seconds=float(os.environ.get("SOLVER_TIME_LIMIT_SECONDS", "120")),
         gemini_api_key=os.environ.get("GEMINI_API_KEY", "").strip(),
         gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3.6-flash").strip(),
         gurobi_wls_access_id=os.environ.get("GUROBI_WLS_ACCESS_ID", "").strip(),

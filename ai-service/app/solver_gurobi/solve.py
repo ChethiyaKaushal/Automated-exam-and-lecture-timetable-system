@@ -1,7 +1,8 @@
 """Phase 1 with Gurobi: same prechecks, 5% rule, diagnostics and output as app/solver/solve.py.
 
 Two stages: the timetable model (exam rules, capacity per timeslot), then one small venue model per
-session, in time order. stage_time_limits splits the time limit so that both stages fit inside it.
+session, in time order. stage_time_limits splits the time limit between the stages;
+a hard venue model may run a little past it (SESSION_VENUE_SECONDS).
 """
 
 from dataclasses import dataclass, field
@@ -32,8 +33,11 @@ from app.solver_gurobi.venue_constraints import (
 
 # Share of the time limit for stage 1 (the timetable); the venue models of the sessions share the rest.
 STAGE_ONE_SHARE = 0.85
-# Smallest time limit of one session's venue model.
+# Stage-2 seconds reserved per session when the time limit is split.
 MIN_SESSION_SECONDS = 0.2
+# A session's venue model may always run this long, even past the time limit: stopping it early gives
+# needlessly split exams. Most sessions need about 0.1 s and the hardest ones 1 to 2 s.
+SESSION_VENUE_SECONDS = 3.0
 
 
 def stage_time_limits(time_limit_seconds: float, session_count: int) -> tuple[float, float]:
@@ -104,13 +108,13 @@ def _session_failure(gm: GurobiModel, parts: list[tuple[int, int]], gurobi_statu
 
 def _allocate_venues(gm: GurobiModel, env: gp.Env, state: VenueState, seconds: float) -> VenueResult:
     """Stage 2: one venue model per session, in solving order; each gets an equal part of the time left
-    (at least MIN_SESSION_SECONDS). Stops at the first session without a solution."""
+    (at least SESSION_VENUE_SECONDS). Stops at the first session without a solution."""
     result = VenueResult()
     groups = session_groups(gm)
     for index, (parts, owners_pending) in enumerate(groups):
         sm = build_session_venue_model(gm, env, parts, state, owners_pending)
         try:
-            sm.model.Params.TimeLimit = max(MIN_SESSION_SECONDS, (seconds - result.runtime) / (len(groups) - index))
+            sm.model.Params.TimeLimit = max(SESSION_VENUE_SECONDS, (seconds - result.runtime) / (len(groups) - index))
             sm.model.optimize()
             result.runtime += sm.model.Runtime
             if sm.model.SolCount == 0:

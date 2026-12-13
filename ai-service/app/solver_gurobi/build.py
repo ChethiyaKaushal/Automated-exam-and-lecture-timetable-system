@@ -17,7 +17,7 @@ PRIORITY = ("a", "d", "b", "e", "c")
 
 # Share of the stage-1 time limit for each level, in PRIORITY order (sum 1.0). A level that finishes early
 # leaves its time to the next levels, because the overall TimeLimit still caps the whole solve.
-LEVEL_TIME_SHARES = {"a": 0.35, "d": 0.05, "b": 0.30, "e": 0.20, "c": 0.10}
+LEVEL_TIME_SHARES = {"a": 0.35, "d": 0.20, "b": 0.20, "e": 0.15, "c": 0.10}
 
 
 def set_objective(gm: GurobiModel, weighted: bool) -> None:
