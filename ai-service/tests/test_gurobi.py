@@ -420,6 +420,15 @@ def test_r1_big_exam_gets_the_best_venue():
     assert vc.venues_of(output, 1) == [1]
     assert vc.venues_of(output, 2) == [2]
 
+def test_p1_main_venues_are_used_before_a_better_fitting_venue():
+    output = solve_one_session(
+        [vc.exam(1, {10: 100}), vc.exam(2, {20: 49})],
+        [vc.venue(1, 145, priority=1), vc.venue(2, 145, priority=1), vc.venue(3, 100, priority=2),
+         vc.venue(4, 50, priority=2)],
+    )
+    assert {v for rid in (1, 2) for v in vc.venues_of(output, rid)} == {1, 2}
+
+
 
 def test_r3_smallest_venue_that_fits():
     output = solve_one_session([vc.exam(1, {10: 40})], [vc.venue(1, 140, priority=1), vc.venue(2, 45, priority=1)])

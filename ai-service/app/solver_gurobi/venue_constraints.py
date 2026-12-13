@@ -45,6 +45,8 @@ from app.solver_gurobi.model import GurobiModel, SessionVenueModel, VenueState
 # One size limit: an exam part with more students is "big" (Rule A, has its venue to itself), one with this
 # many or fewer is "small" (R6, joins open venues); a piece of a big part with this many or fewer is R6b.
 SHARED_VENUE_LIMIT = 25
+# A venue with this priority is a main venue (P1), used before the others.
+MAIN_PRIORITY = 1
 # A venue with this priority or worse is a reserve venue (P3).
 RESERVE_PRIORITY = 3
 
@@ -59,6 +61,7 @@ class StageTwoWeights:
     fill_order: int = 400   # B   a better venue of a part not full while a worse one is used
     shared: int = 300       # R5  each venue a smaller shared member uses without the largest member
     split: int = 300        # R4  each extra venue a student group of one exam part is spread over
+    main_idle: int = 250    # P1  a main venue left empty while a worse venue is open
     alone: int = 100        # R6  a small exam part (R6b: a small piece) alone in a venue
     batch: int = 50         # R7  each extra venue a batch uses over the period
     priority: float = 0.5   # R1/R2 each priority step below 1, per seated student
@@ -373,14 +376,24 @@ def _soft_rules(gm: GurobiModel, sm: SessionVenueModel, state: VenueState, weigh
     uses_of: dict[int, list] = {}
     for (rid, p, v), use in sm.use.items():
         uses_of.setdefault(v, []).append(((rid, p), use))
+    opened: dict[int, gp.Var] = {}
     for v, uses in uses_of.items():
-        is_open = model.addVar(vtype=GRB.BINARY, name=f"open_{v}")
+        is_open = opened[v] = model.addVar(vtype=GRB.BINARY, name=f"open_{v}")
         for _, use in uses:
             model.addConstr(is_open >= use)
         terms.append(weights.seat * venues[v].exam_capacity * is_open)
         # P3: a reserve venue is opened only when the others cannot seat the session.
         if venue_priority(venues[v]) >= RESERVE_PRIORITY:
             terms.append(weights.reserve * is_open)
+
+    # P1: a main venue is not left empty while a worse venue is open (idle_ = 1 when it is).
+    main = [v for v in opened if venue_priority(venues[v]) <= MAIN_PRIORITY]
+    worse_venues = [v for v in opened if v not in main]
+    for v in main:
+        idle_ = model.addVar(lb=0, name=f"idle_{v}")
+        for other in worse_venues:
+            model.addConstr(idle_ >= opened[other] - opened[v])
+        terms.append(weights.main_idle * idle_)
 
     # R4: at most one venue of an exam part is not full (full = all the students the venue can take).
     full: dict[tuple[int, int, int], gp.Var] = {}
