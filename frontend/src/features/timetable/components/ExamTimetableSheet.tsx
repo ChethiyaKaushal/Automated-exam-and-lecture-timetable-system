@@ -2,18 +2,18 @@ import { useState } from "react";
 import type { ScheduledExam, Timeslot } from "../types";
 import { useTimetableDrag, type TimetableTarget } from "./useTimetableDrag";
 
-function dateLabel(date: string) {
+export function dateLabel(date: string) {
   return date.split("-").reverse().join(".");
 }
 
-function timeLabel(time: string) {
+export function timeLabel(time: string) {
   const [hour, minute] = time.split(":");
   const hours = Number(hour);
   if (hours === 12 && minute === "00") return "12 noon";
   return (hours % 12 || 12) + ":" + minute + (hours < 12 ? " a.m." : " p.m.");
 }
 
-function groupExams(exams: ScheduledExam[]) {
+export function groupExams(exams: ScheduledExam[]) {
   const days = new Map<string, Map<string, ScheduledExam[]>>();
   const ordered = [...exams].sort((a, b) =>
     a.date.localeCompare(b.date) ||

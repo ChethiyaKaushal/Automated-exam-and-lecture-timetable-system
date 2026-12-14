@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { errorMessages } from "@/features/timetable/api";
 import { ExamTimetableEditor, TimetableIssues } from "@/features/timetable/components/ExamTimetableEditor";
+import { ExamTimetableExport } from "@/features/timetable/components/ExamTimetablePrint";
 import { examApi, rejectedReview, restorePreview, storePreview } from "@/features/timetable/examApi";
 import type { DraftVersion, ExamPeriod, ExamSetup, Preview, ReviewIssue } from "@/features/timetable/types";
 
@@ -33,15 +34,15 @@ export default function ExamTimetablePage() {
 
   const period = requestedPeriod ? periods?.find(item => item.periodId === requestedPeriod) : periods?.[0];
 
-  return <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-8">
-    <header className="flex flex-wrap items-end justify-between gap-4 border-b border-[#ebdcb9] pb-5">
+  return <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-8 print:max-w-none print:p-0">
+    <header className="flex flex-wrap items-end justify-between gap-4 border-b border-[#ebdcb9] pb-5 print:hidden">
       <h1 className="text-3xl font-bold text-[#4b2a0a]">Exam timetable</h1>
       <Link href="/admin/generate" className={secondary}>Timetable setup</Link>
     </header>
     {errors.length > 0 && <TimetableIssues messages={errors} issues={[]} />}
     {periods === null && !errors.length && <p role="status">Loading exam periods...</p>}
     {periods?.length === 0 && <p className={panel}>Create an exam period in Timetable Setup to get started.</p>}
-    {Boolean(periods?.length) && <section className={panel}>
+    {Boolean(periods?.length) && <section className={`${panel} print:hidden`}>
       <label className="block max-w-xl text-sm font-semibold">Exam period
         <select className={field} value={period?.periodId ?? ""} onChange={event => router.push(dashboardUrl(Number(event.target.value)))}>
           {!period && <option value="" disabled>Choose an exam period</option>}
@@ -63,6 +64,7 @@ function PeriodDashboard({ period, draftId }: { period: ExamPeriod; draftId?: nu
   const [opened, setOpened] = useState<DraftVersion | null>(null);
   const [editing, setEditing] = useState(false);
   const [hasChanges, setHasChanges] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [issues, setIssues] = useState<ReviewIssue[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
@@ -154,7 +156,7 @@ function PeriodDashboard({ period, draftId }: { period: ExamPeriod; draftId?: nu
   return <>
     {!preview && <TimetableIssues messages={errors} issues={[]} />}
     {!setup && !errors.length && <p role="status">Loading timetable...</p>}
-    {setup && <section className={panel}>
+    {setup && <section className={`${panel} print:hidden`}>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1">
           {preview && opened && <p className="text-sm font-semibold">
@@ -175,7 +177,8 @@ function PeriodDashboard({ period, draftId }: { period: ExamPeriod; draftId?: nu
               </option>)}
             </select>
           </label>}
-          {preview && !editing && <button type="button" className={secondary} disabled={busy} onClick={() => setEditing(true)}>Edit</button>}
+          {preview && !editing && <button type="button" className={secondary} disabled={busy} onClick={() => { setExporting(false); setEditing(true); }}>Edit</button>}
+          {saved && opened && !editing && <button type="button" className={secondary} disabled={busy} aria-expanded={exporting} onClick={() => setExporting(!exporting)}>Export PDF</button>}
           {preview && editing && <>
             <button type="button" className={secondary} disabled={busy} onClick={cancelEdit}>Cancel</button>
             <button type="button" className={button} disabled={busy || !hasChanges || !preview.review.valid} onClick={saveChanges}>Save all changes</button>
@@ -187,7 +190,15 @@ function PeriodDashboard({ period, draftId }: { period: ExamPeriod; draftId?: nu
       {busy && <p role="status" className="text-sm text-slate-600">Working...</p>}
       {preview && <TimetableIssues title="Could not complete this" messages={errors} issues={issues} exams={preview.review.exams} />}
     </section>}
-    {setup && preview && <ExamTimetableEditor
+    {/* Always the saved version, never unsaved edits. */}
+    {setup && saved && opened && <ExamTimetableExport
+      open={exporting}
+      exams={saved.review.exams}
+      semesterNames={setup.exams.filter(exam => exam.enabled).map(exam => exam.semester)}
+      startDate={period.start}
+      onClose={() => setExporting(false)}
+    />}
+    {setup && preview && <div className="space-y-6 print:hidden"><ExamTimetableEditor
       key={`${opened?.id ?? "new"}:${editing}`}
       periodId={periodId}
       slots={setup.slots}
@@ -195,6 +206,6 @@ function PeriodDashboard({ period, draftId }: { period: ExamPeriod; draftId?: nu
       editable={editing}
       disabled={busy}
       onPreviewChange={edited}
-    />}
+    /></div>}
   </>;
 }
