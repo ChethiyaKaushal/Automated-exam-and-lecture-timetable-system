@@ -1,43 +1,45 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { HEADING_LINES, PAGE_LINES, printPages } from "../src/features/timetable/utils/printPages.ts";
+import { HEADING_ROWS, PAGE_ROWS, orderByVenue, printPages } from "../src/features/timetable/utils/printPages.ts";
 
-const row = (id, date, session, lines = 1) => ({ date, session, lines, item: id });
-const size = page => page.reduce((sum, item) => sum + item.lines, 0);
+const exam = (id, rows = 1) => ({ date: `day ${Math.floor(id / 8)}`, session: "morning", rows, item: id });
+const size = (page, index) => page.reduce((sum, item) => sum + item.rows, 0) + (index === 0 ? HEADING_ROWS : 0);
 
 test("keeps every exam once, in order, and no page over the limit", () => {
-  const rows = Array.from({ length: 150 }, (_, i) =>
-    row(i, `day ${Math.floor(i / 9)}`, i % 9 < 4 ? "morning" : "afternoon", i % 9 === 0 ? 5 : 1));
-  const pages = printPages(rows);
+  const exams = Array.from({ length: 155 }, (_, i) => exam(i, i % 8 === 3 ? 5 : 1));
+  const pages = printPages(exams);
 
-  assert.deepEqual(pages.flat().map(item => item.item), rows.map(item => item.item));
-  pages.forEach((page, index) =>
-    assert.ok(size(page) + (index === 0 ? HEADING_LINES : 0) <= PAGE_LINES, `page ${index + 1}`));
+  assert.deepEqual(pages.flat().map(item => item.item), exams.map(item => item.item));
+  pages.forEach((page, index) => assert.ok(size(page, index) <= PAGE_ROWS, `page ${index + 1}`));
 });
 
-test("fills the pages evenly instead of leaving the last one nearly empty", () => {
-  const rows = Array.from({ length: 90 }, (_, i) => row(i, `day ${i}`, "morning"));
-  const sizes = printPages(rows).map((page, index) => size(page) + (index === 0 ? HEADING_LINES : 0));
+test("fills every page before the next one, so only the last page has free space", () => {
+  const sizes = printPages(Array.from({ length: 80 }, (_, i) => exam(i))).map(size);
 
-  assert.equal(sizes.length, 3);
-  assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 2, String(sizes));
+  assert.deepEqual(sizes, [PAGE_ROWS, PAGE_ROWS, 80 - (PAGE_ROWS - HEADING_ROWS) - PAGE_ROWS]);
 });
 
-test("keeps the pages even when exams need different numbers of lines", () => {
-  // 235 lines, like a real exam period: 7 pages of about 34 lines.
-  const rows = Array.from({ length: 155 }, (_, i) => row(i, `day ${Math.floor(i / 8)}`, i % 8 < 4 ? "m" : "a", i % 8 === 3 ? 5 : 1));
-  const sizes = printPages(rows).map((page, index) => size(page) + (index === 0 ? HEADING_LINES : 0));
+test("moves an exam that does not fit to the next page as a whole", () => {
+  const free = PAGE_ROWS - HEADING_ROWS;
+  const pages = printPages([...Array.from({ length: free - 2 }, (_, i) => exam(i)), exam(99, 4)]);
 
-  assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 8, String(sizes));
+  assert.deepEqual(pages.map(page => page.length), [free - 2, 1]);
 });
 
-test("ends a page with a day that ends close by", () => {
-  const rows = Array.from({ length: 60 }, (_, i) => row(i, i < 28 ? "Monday" : "Tuesday", "morning"));
-  assert.equal(printPages(rows)[0].length, 28);
+test("puts split exams first, then the exams of each hall together", () => {
+  const inHalls = (id, ...halls) => ({ id, venues: halls.map(venueName => ({ venueName })) });
+  const session = [
+    inHalls("CE5204", "NCC"), inHalls("CE7256", "DO2"), inHalls("EE5305", "NCC", "LT1"),
+    inHalls("IS5222", "NCC"), inHalls("IS5302", "DO2"), inHalls("ME7212", "LR1"),
+  ];
+
+  assert.deepEqual(orderByVenue(session).map(exam => exam.id),
+    ["EE5305", "CE7256", "IS5302", "ME7212", "CE5204", "IS5222"]);
+  assert.deepEqual(orderByVenue([]), []);
 });
 
 test("one short timetable is one page, and no exams is no page", () => {
-  assert.equal(printPages([row(1, "a", "m"), row(2, "a", "m", 5)]).length, 1);
+  assert.equal(printPages([exam(1), exam(2, 5)]).length, 1);
   assert.deepEqual(printPages([]), []);
 });
