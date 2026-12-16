@@ -813,8 +813,7 @@ export default function ExamModuleForm({
             <p className="mt-1 text-xs text-slate-600">
               Tick the modules that sit the same paper in the
               Shared paper column and click Add. Modules in a
-              group start at the same time. Groups are not saved
-              to the server yet.
+              group start at the same time.
             </p>
           </div>
 

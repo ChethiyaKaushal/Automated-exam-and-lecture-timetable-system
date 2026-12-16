@@ -40,7 +40,7 @@ def check_timetable(problem: SolverInput, output: SolverOutput) -> list[str]:
     issues: list[str] = []
 
     windows: dict[int, list[tuple]] = defaultdict(list)
-    first_start: dict[int, int] = {}
+    last_start: dict[int, tuple[int, int]] = {}
     seats_used: dict[tuple[int, int], int] = defaultdict(int)
     group_seats: dict[tuple[int, int], int] = defaultdict(int)
 
@@ -52,8 +52,7 @@ def check_timetable(problem: SolverInput, output: SolverOutput) -> list[str]:
             continue
         name = exam.module_code
         windows[rid].append((assignment.date, assignment.start_time, assignment.end_time))
-        if assignment.part == 1:
-            first_start[rid] = assignment.start_timeslot_id
+        last_start[rid] = max(last_start.get(rid, (0, 0)), (assignment.part, assignment.start_timeslot_id))
 
         used_slots = [slots.get(slot_id) for slot_id in assignment.timeslot_ids]
         if None in used_slots:
@@ -111,7 +110,8 @@ def check_timetable(problem: SolverInput, output: SolverOutput) -> list[str]:
             issues.append(f"{names} share students and overlap.")
 
     for group in problem.shared_exam_groups:
-        starts = {first_start.get(rid) for rid in group.requirement_ids if rid in first_start}
+        # With a split exam, the others start with its evening part (its last part).
+        starts = {last_start[rid][1] for rid in group.requirement_ids if rid in last_start}
         if len(starts) > 1:
             codes = ", ".join(exams[rid].module_code for rid in group.requirement_ids)
             issues.append(f"Shared paper {codes} does not start at the same time.")

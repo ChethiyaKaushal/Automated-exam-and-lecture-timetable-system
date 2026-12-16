@@ -387,19 +387,41 @@ def test_h9_shared_exams_start_in_the_same_slot():
     assert start_of(ctx, result, 1) == start_of(ctx, result, 2) == start_of(ctx, result, 3)
 
 
-def test_h9_split_exam_in_shared_group_is_reported():
-    data = make_input(
+def split_paper(*others: int) -> SolverInput:
+    """Drawing exam 1 (546 students, 290 seats: 290 + 256) shares its paper with exams 2, 3, ..."""
+    sizes = (546, *others)
+    return make_input(
         [D1, D2],
-        [exam(1, students=546, venue_type="DRAWING_OFFICE"), exam(2)],
+        [exam(rid, students=n, venue_type="DRAWING_OFFICE") for rid, n in enumerate(sizes, start=1)],
         venues=DRAWING + [HALL],
-        shared=[(1, 2)],
+        shared=[tuple(range(1, len(sizes) + 1))],
     )
-    ctx, diagnostics, _ = solve(data)
+
+
+def test_h9_small_exams_start_with_the_evening_part_of_a_split_exam():
+    ctx, diagnostics, result = solve(split_paper(20, 14))  # 256 + 20 + 14 = 290: just fits
+
+    assert diagnostics == []
+    assert result.status in SOLVED
+    assert start_of(ctx, result, 1, part=2) == start_of(ctx, result, 2) == start_of(ctx, result, 3)
+    assert start_time(ctx, result, 2) == "13:30"
+
+
+def test_h9_no_room_in_the_evening_reports_the_whole_group():
+    ctx, diagnostics, _ = solve(split_paper(35))  # 256 + 35 = 291 > 290
+
+    assert [d.code for d in diagnostics] == [DiagnosticCode.FIXED_ASSIGNMENT_INVALID]
+    assert diagnostics[0].requirement_ids == [1, 2]
+    assert "291 seats (256 + 35)" in diagnostics[0].message
+    assert not ctx.exam_vars
+
+
+def test_h9_two_split_exams_in_a_group_are_reported_once():
+    ctx, diagnostics, _ = solve(split_paper(300))
 
     assert [d.code for d in diagnostics] == [DiagnosticCode.CONFLICTING_RULES]
-    assert diagnostics[0].requirement_ids == [1]
-    assert 1 not in ctx.exam_vars
-
+    assert diagnostics[0].requirement_ids == [1, 2]
+    assert not ctx.exam_vars
 
 # ---------- S-a: proper + proper pairs prefer a free day between them ----------
 
