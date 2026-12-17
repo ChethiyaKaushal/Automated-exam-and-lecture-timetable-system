@@ -42,8 +42,9 @@ select {
   text-overflow: ellipsis;
 }
 
-/* Printed pages, such as the exported exam timetable. */
-@page { size: A4 portrait; margin: 12mm; }
+/* Printed pages, such as the exported exam timetable. Without a page margin the browser has no room for its
+   own date, title and address lines; the timetable pages bring their own margin. */
+@page { size: A4 portrait; margin: 0; }
 @media print {
   body { background: white; }
 }
